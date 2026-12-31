@@ -6,6 +6,7 @@ export const startOrderCleanupJob = () => {
     try {
       const result = await Order.updateMany(
         {
+          orderStatus: "initiated",
           paymentStatus: "pending",
           createdAt: { $lt: new Date(Date.now() - 15 * 60 * 1000) }
         },

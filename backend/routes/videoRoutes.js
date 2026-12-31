@@ -2,6 +2,7 @@ import express from "express";
 import {
   uploadVideo,
   getVideos,
+  getSocialVideos,
   toggleVideoStatus,
   deleteVideo
 } from "../controllers/videoController.js";
@@ -13,6 +14,7 @@ import { isAdmin } from "../middlewares/adminMiddleware.js";
 const router = express.Router();
 
 // Public (Home Page)
+router.get("/social-feed", getSocialVideos);
 router.get("/", getVideos);
 
 // Admin

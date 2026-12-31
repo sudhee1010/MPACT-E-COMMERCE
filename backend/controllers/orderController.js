@@ -5,11 +5,18 @@ import sendEmail from "../utils/sendEmail.js";
 import Product from "../models/Product.js";
 import { sendOrderConfirmation } from "../utils/sendWhatsappOTP.js";
 import { calculateCouponDiscount } from "../utils/couponUtils.js";
-
-// Hard-coded shipping charge (₹40), added once when the order's totalAmount
-// is computed at creation time - not a separate DB field, not editable.
-// Kept in sync with the SHIPPING_CHARGE used in paymentController.js.
-const SHIPPING_CHARGE = 40;
+import {
+  getOrCreateStoreSettings,
+  getEffectiveShippingCharge,
+  getEffectiveCodCharge,
+} from "./storeSettingsController.js";
+import {
+  resolveShippingRate,
+  createShiprocketOrder,
+  cancelShiprocketShipment,
+  isShiprocketConfigured,
+} from "../services/shiprocketService.js";
+import { calculateCodFee, calculateOrderTotals } from "../utils/codFeeUtils.js";
 
 /* =========================================================
    PLACE ORDER (CHECKOUT)
@@ -22,7 +29,13 @@ const SHIPPING_CHARGE = 40;
 ========================================================= */
 export const placeOrder = async (req, res) => {
   try {
-    const { shippingAddress, paymentMethod, orderItems: directOrderItems, couponCode } = req.body;
+    const {
+      shippingAddress,
+      paymentMethod,
+      orderItems: directOrderItems,
+      couponCode,
+      selectedCourierId,
+    } = req.body;
 
     console.log("====================================");
     console.log("PLACE ORDER START");
@@ -133,12 +146,55 @@ export const placeOrder = async (req, res) => {
       }
     }
 
+    /* ================= STORE SETTINGS & COD CHECK ================= */
+    const isCod = (paymentMethod || "Razorpay").toLowerCase() === "cod";
+    const storeSettings = await getOrCreateStoreSettings();
+
+    if (isCod && !storeSettings.codEnabled) {
+      return res.status(400).json({ message: "Cash on Delivery is currently unavailable" });
+    }
+
     /* ================= PRICE CALCULATION ================= */
     const taxableAmount = Math.max(subtotal - discount, 0);
     const TAX_RATE = 0.05;
-    const taxAmount = Math.round(taxableAmount * TAX_RATE * 100) / 100;
-    const shippingCharge = SHIPPING_CHARGE;
-    const totalAmount = Math.round((taxableAmount + taxAmount + shippingCharge) * 100) / 100;
+    const preliminaryTax = Math.round(taxableAmount * TAX_RATE * 100) / 100;
+    const rateInfo = await resolveShippingRate({
+      deliveryPincode: shippingAddress?.pincode,
+      orderItems,
+      cod: isCod,
+      declaredValue: taxableAmount + preliminaryTax,
+      selectedCourierId,
+      storeSettings,
+    });
+    const shippingCharge = rateInfo.shippingCharge;
+    const codFeeMeta = isCod
+      ? calculateCodFee({ settings: storeSettings, subtotal, discount })
+      : null;
+    const codCharge = isCod ? codFeeMeta.codFee : 0;
+
+    // STRICT RULE: When a COD fee (> 0) is configured, the customer MUST pay the COD fee
+    // upfront through Razorpay (/api/payment/create-cod-fee-order + /verify-cod-fee).
+    // Block any direct COD order confirmation bypass.
+    if (isCod && codCharge > 0) {
+      return res.status(400).json({
+        code: "COD_FEE_PAYMENT_REQUIRED",
+        message: `COD orders require upfront payment of the ₹${codCharge.toFixed(
+          2
+        )} COD fee through Razorpay before confirmation.`,
+        codFee: codCharge,
+      });
+    }
+
+    const totals = calculateOrderTotals({
+      subtotal,
+      discount,
+      taxRate: TAX_RATE,
+      shippingCharge,
+      codFee: codCharge,
+      codFeePaid: 0,
+    });
+    const taxAmount = totals.taxAmount;
+    const totalAmount = totals.totalAmount;
 
     /* ================= PREVENT DUPLICATE SAME-CART PENDING ================= */
     if (orderType === "cart" && cart) {
@@ -146,6 +202,7 @@ export const placeOrder = async (req, res) => {
         user: req.user._id,
         paymentStatus: "pending",
         orderType: "cart",
+        paymentMethod: paymentMethod || "Razorpay",
         totalAmount,
         "orderItems.product": { $all: cart.items.map(i => i.product._id) }
       });
@@ -157,8 +214,6 @@ export const placeOrder = async (req, res) => {
 
 
     /* ================= CREATE ORDER ================= */
-    const isCod = (paymentMethod || "Razorpay").toLowerCase() === "cod";
-
     const order = await Order.create({
       user: req.user._id,
       orderItems,
@@ -168,12 +223,38 @@ export const placeOrder = async (req, res) => {
       discount,
       taxAmount,
       shippingCharge,
+      codCharge,
+      codFeeType: isCod ? codFeeMeta?.codFeeType : null,
+      codFeeConfigSnapshot: isCod ? codFeeMeta?.snapshot : undefined,
+      codFeePayment: {
+        amount: codCharge,
+        paidAmount: 0,
+        status: "not_required",
+      },
+      deliveryPayment: isCod
+        ? {
+            balanceAmount: totalAmount,
+            collectedAmount: 0,
+            status: "pending",
+          }
+        : {
+            balanceAmount: 0,
+            collectedAmount: 0,
+            status: "not_applicable",
+          },
       totalAmount,
       couponApplied: discount > 0,
       appliedCoupon: appliedCouponObj,
       orderStatus: isCod ? "placed" : "initiated",
       paymentStatus: "pending",
-      orderType
+      orderType,
+      shiprocket: {
+        selectedCourierId: rateInfo.courier?.courierCompanyId || (selectedCourierId ? Number(selectedCourierId) : null),
+        courierCompanyId: rateInfo.courier?.courierCompanyId || null,
+        courierName: rateInfo.courier?.courierName || null,
+        estimatedDeliveryDate: rateInfo.courier?.etd || null,
+        rateSource: rateInfo.rateSource || "flat",
+      }
     });
 
     console.log("====================================");
@@ -238,6 +319,19 @@ export const placeOrder = async (req, res) => {
         await sendOrderConfirmation(orderWithDetails);
       } catch (error) {
         console.error("COD sendOrderConfirmation error:", error);
+      }
+
+      /* ================= AUTO-SYNC COD ORDER TO SHIPROCKET ================= */
+      if (isShiprocketConfigured()) {
+        try {
+          const srOrder = await Order.findById(order._id).populate("user", "name phone email");
+          const srResult = await createShiprocketOrder(srOrder, { silent: true });
+          if (srResult?.order?.shiprocket) {
+            order.shiprocket = srResult.order.shiprocket;
+          }
+        } catch (srErr) {
+          console.error("COD Shiprocket auto-create error:", srErr.message);
+        }
       }
     } else {
       console.log("====================================");
@@ -345,6 +439,10 @@ export const cancelOrder = async (req, res) => {
 
     await order.save();
 
+    if (order.shiprocket?.shiprocketOrderId || order.shiprocket?.awbCode) {
+      await cancelShiprocketShipment(order, { silent: true });
+    }
+
     res.json({ message: "Order cancelled successfully", order });
   } catch (error) {
     console.error("Cancel Order Error:", error);
@@ -409,7 +507,50 @@ export const updatePaymentMethod = async (req, res) => {
       return res.status(404).json({ message: "Order not found" });
     }
 
+    const storeSettings = await getOrCreateStoreSettings();
+    const isCod = (paymentMethod || "").toLowerCase() === "cod";
+
+    if (isCod && !storeSettings.codEnabled) {
+      return res.status(400).json({ message: "Cash on Delivery is currently unavailable" });
+    }
+
     order.paymentMethod = paymentMethod;
+
+    const taxableAmount = Math.max((order.subtotal || 0) - (order.discount || 0), 0);
+    const shippingCharge = order.shippingCharge ?? getEffectiveShippingCharge(storeSettings);
+    const codFeeMeta = isCod
+      ? calculateCodFee({
+          settings: storeSettings,
+          subtotal: order.subtotal || 0,
+          discount: order.discount || 0,
+        })
+      : null;
+    const codCharge = isCod ? codFeeMeta.codFee : 0;
+
+    if (isCod && codCharge > 0) {
+      return res.status(400).json({
+        code: "COD_FEE_PAYMENT_REQUIRED",
+        message: `COD orders require upfront payment of the ₹${codCharge.toFixed(
+          2
+        )} COD fee through Razorpay before confirmation.`,
+        codFee: codCharge,
+      });
+    }
+
+    order.shippingCharge = shippingCharge;
+    order.codCharge = codCharge;
+    order.codFeeType = isCod ? codFeeMeta?.codFeeType : null;
+    order.codFeeConfigSnapshot = isCod ? codFeeMeta?.snapshot : undefined;
+    order.totalAmount =
+      Math.round((taxableAmount + (order.taxAmount || 0) + shippingCharge + codCharge) * 100) / 100;
+    if (isCod) {
+      order.codFeePayment = { amount: 0, paidAmount: 0, status: "not_required" };
+      order.deliveryPayment = {
+        balanceAmount: order.totalAmount,
+        collectedAmount: 0,
+        status: "pending",
+      };
+    }
 
     if (paymentMethod === "COD") {
       order.orderStatus = "placed";
@@ -462,6 +603,18 @@ export const updatePaymentMethod = async (req, res) => {
     }
 
     await order.save();
+
+    if (paymentMethod === "COD" && isShiprocketConfigured()) {
+      try {
+        const srOrder = await Order.findById(order._id).populate("user", "name phone email");
+        const srResult = await createShiprocketOrder(srOrder, { silent: true });
+        if (srResult?.order?.shiprocket) {
+          order.shiprocket = srResult.order.shiprocket;
+        }
+      } catch (srErr) {
+        console.error("COD updatePaymentMethod Shiprocket auto-create error:", srErr.message);
+      }
+    }
 
     res.json(order);
 

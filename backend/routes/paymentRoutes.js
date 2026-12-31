@@ -1,17 +1,21 @@
- import express from "express";
- //import { mockPaymentSuccess } from "../controllers/paymentController.js";
+import express from "express";
 import {
   createPaymentOrder,
-  verifyPayment
+  verifyPayment,
+  createCodFeePaymentOrder,
+  verifyCodFeePayment,
+  markCodFeePaymentFailed,
+  handleRazorpayWebhook,
 } from "../controllers/paymentController.js";
- import { protect } from "../middlewares/authMiddleware.js";
+import { protect } from "../middlewares/authMiddleware.js";
 
- const router = express.Router();
+const router = express.Router();
 
 router.post("/create-order", protect, createPaymentOrder);
 router.post("/verify", protect, verifyPayment);
-
-// ✅ DEV ONLY – MOCK PAYMENT ROUTE
-//router.post("/mock-success", protect, mockPaymentSuccess);
+router.post("/create-cod-fee-order", protect, createCodFeePaymentOrder);
+router.post("/verify-cod-fee", protect, verifyCodFeePayment);
+router.post("/cod-fee-failed", protect, markCodFeePaymentFailed);
+router.post("/webhook", handleRazorpayWebhook);
 
 export default router;

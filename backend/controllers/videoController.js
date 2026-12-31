@@ -1,5 +1,6 @@
 import Video from "../models/Video.js";
 import { deleteFromCloudflare } from "../config/cloudflare.js";
+import { getSocialFeed } from "../utils/socialFeedService.js";
 
 /**
  * @desc    Upload video (Admin)
@@ -52,6 +53,56 @@ export const getVideos = async (req, res) => {
   }
 };
 
+
+/**
+ * @desc    Get automatic YouTube Shorts + Instagram Reels feed (with fallback to uploaded videos)
+ * @route   GET /api/videos/social-feed
+ * @access  Public
+ */
+export const getSocialVideos = async (req, res) => {
+  try {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 7, 1), 15);
+    const forceRefresh = req.query.refresh === "true";
+
+    const feed = await getSocialFeed({ limit, forceRefresh });
+    let items = [...feed.items];
+    let fallbackCount = 0;
+
+    // If social feeds have fewer than `limit` items (e.g. API keys not yet added),
+    // top up cleanly with active uploaded videos from the database.
+    if (items.length < limit) {
+      const dbVideos = await Video.find({ isActive: true })
+        .sort({ order: 1, createdAt: -1 })
+        .limit(limit - items.length);
+
+      const mappedDbVideos = dbVideos.map((v) => ({
+        _id: v._id,
+        platform: "upload",
+        title: v.title || "",
+        description: v.description || "",
+        videoUrl: v.videoUrl,
+        thumbnailUrl: "",
+        publishedAt: v.createdAt,
+      }));
+
+      fallbackCount = mappedDbVideos.length;
+      items = [...items, ...mappedDbVideos];
+    }
+
+    res.json({
+      items,
+      sources: {
+        ...feed.sources,
+        uploadedFallbackCount: fallbackCount,
+      },
+      fetchedAt: feed.fetchedAt,
+      cached: feed.cached,
+    });
+  } catch (error) {
+    console.error("Social Feed Error:", error);
+    res.status(500).json({ message: error.message });
+  }
+};
 
 /**
  * @desc    Toggle video active status

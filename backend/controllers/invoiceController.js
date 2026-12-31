@@ -305,6 +305,22 @@ const renderInvoice = (doc, { order, invoiceNumber, extraMeta }) => {
   const cgst = (order.taxAmount || 0) / 2;
   const sgst = (order.taxAmount || 0) / 2;
   const shippingCharge = order.shippingCharge ?? 40;
+  const codCharge = order.codCharge || 0;
+  const hasCodCharge = codCharge > 0;
+  const isCodOrder = (order.paymentMethod || "").toUpperCase() === "COD";
+  const codFeePaid =
+    isCodOrder && order.codFeePayment?.status === "paid"
+      ? Number(order.codFeePayment?.paidAmount ?? codCharge)
+      : 0;
+  const hasCodSplit = isCodOrder && codFeePaid > 0;
+  const deliveryBalance = isCodOrder
+    ? order.deliveryPayment?.status === "collected"
+      ? 0
+      : Number(
+          order.deliveryPayment?.balanceAmount ??
+            Math.max(Number(order.totalAmount || 0) - codFeePaid, 0)
+        )
+    : 0;
 
   const totalsBoxWidth = contentWidth * 0.56;
   const totalsBoxX = pageRight - totalsBoxWidth;
@@ -312,8 +328,10 @@ const renderInvoice = (doc, { order, invoiceNumber, extraMeta }) => {
   const totalsValueWidth = totalsBoxWidth - 24;
   const totalsRowHeight = 22;
 
-  const plainRowsCount = hasDiscount ? 5 : 4;
-  const TOTALS_BLOCK_HEIGHT = totalsRowHeight * plainRowsCount + 26; // plain rows + 1 dark grand-total row
+  const plainRowsCount = 4 + (hasDiscount ? 1 : 0) + (hasCodCharge ? 1 : 0);
+  const splitRowsCount = hasCodSplit ? 2 : 0;
+  const TOTALS_BLOCK_HEIGHT =
+    totalsRowHeight * (plainRowsCount + splitRowsCount) + 26; // plain rows + grand-total + COD split rows
   const FOOTER_BLOCK_HEIGHT = 60;
   const GAP_BEFORE_TOTALS = 18;
 
@@ -333,7 +351,7 @@ const renderInvoice = (doc, { order, invoiceNumber, extraMeta }) => {
     }
     doc
       .font(opts.bold ? FONT.bold : FONT.regular)
-      .fontSize(opts.bold ? 11 : 9)
+      .fontSize(opts.bold ? 10.5 : 9)
       .fillColor(opts.dark ? COLORS.white : COLORS.black)
       .text(label, totalsLabelX, totalsY + (opts.dark ? 8 : 7))
       .text(value, totalsLabelX, totalsY + (opts.dark ? 8 : 7), {
@@ -351,7 +369,24 @@ const renderInvoice = (doc, { order, invoiceNumber, extraMeta }) => {
   totalsRow("CGST (2.5%)", money(cgst));
   totalsRow("SGST (2.5%)", money(sgst));
   totalsRow("Shipping Charge", money(shippingCharge));
+  if (hasCodCharge) {
+    const codLabel =
+      order.codFeeType === "percentage" && order.codFeeConfigSnapshot?.percentage
+        ? `COD Fee (${order.codFeeConfigSnapshot.percentage}%)`
+        : "COD Fee";
+    totalsRow(codLabel, money(codCharge));
+  }
   totalsRow("GRAND TOTAL", money(order.totalAmount), { bold: true, dark: true });
+  if (hasCodSplit) {
+    totalsRow("COD Fee Paid Upfront (Online)", money(codFeePaid));
+    totalsRow(
+      order.deliveryPayment?.status === "collected"
+        ? "Delivery Balance (Collected)"
+        : "Payable at Delivery",
+      money(deliveryBalance),
+      { bold: true }
+    );
+  }
 
   const totalsBoxBottom = totalsY;
 
@@ -364,6 +399,10 @@ const renderInvoice = (doc, { order, invoiceNumber, extraMeta }) => {
   for (let i = 1; i <= plainRowsCount - 1; i++) {
     const lineY = totalsBoxTop + totalsRowHeight * i;
     doc.moveTo(totalsBoxX, lineY).lineTo(pageRight, lineY).strokeColor(COLORS.lightLine).stroke();
+  }
+  if (hasCodSplit) {
+    const splitLineY = totalsBoxTop + totalsRowHeight * plainRowsCount + 26 + totalsRowHeight;
+    doc.moveTo(totalsBoxX, splitLineY).lineTo(pageRight, splitLineY).strokeColor(COLORS.lightLine).stroke();
   }
 
   /* ---------------- FOOTER ---------------- */
@@ -396,9 +435,25 @@ const renderInvoice = (doc, { order, invoiceNumber, extraMeta }) => {
 
 export const downloadInvoice = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findById(req.params.id).populate("user", "name email");
 
-    if (!order || order.paymentStatus !== "paid") {
+    if (!order) {
+      return res.status(404).json({ message: "Order not found" });
+    }
+
+    const ownerId = order.user?._id?.toString() || order.user?.toString();
+    if (ownerId !== req.user._id.toString() && req.user.role !== "admin") {
+      return res.status(403).json({ message: "Not authorized" });
+    }
+
+    const isInvoiceAvailable =
+      order.paymentStatus === "paid" ||
+      (order.orderStatus !== "cancelled" &&
+        order.orderStatus !== "initiated" &&
+        order.paymentStatus !== "failed" &&
+        order.paymentStatus !== "cancelled");
+
+    if (!isInvoiceAvailable) {
       return res.status(400).json({ message: "Invoice not available" });
     }
 
@@ -420,7 +475,10 @@ export const downloadInvoice = async (req, res) => {
     renderInvoice(doc, {
       order,
       invoiceNumber,
-      extraMeta: null,
+      extraMeta: [
+        { label: "Payment Method:", value: (order.paymentMethod || "COD").toUpperCase() },
+        { label: "Payment Status:", value: (order.paymentStatus || "pending").toUpperCase() },
+      ],
     });
 
     doc.end();

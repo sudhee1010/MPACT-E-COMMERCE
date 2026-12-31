@@ -8,6 +8,7 @@ import { deleteFromCloudflare } from "../config/cloudflare.js";
 import { generateSecureOTP } from "../utils/otpHelper.js";
 import { formatPhoneNumber } from "../utils/formatPhoneNumber.js";
 import { sendWhatsappOTP } from "../utils/sendWhatsappOTP.js";
+import { clearSessionCookie, normalizeIndianPhone } from "./whatsappAuthController.js";
 /* ===========================
    EMAIL REGISTER LOGIN
 =========================== */
@@ -230,11 +231,39 @@ export const registerAdmin = async (req, res) => {
 
 export const loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { phone, password } = req.body;
 
-    const user = await User.findOne({ email }).select("+password");
+    if (!phone || !password) {
+      return res.status(400).json({ message: "WhatsApp number and password are required" });
+    }
 
-    if (!user) {
+    const rawPhone = phone.toString().trim();
+    const digits = rawPhone.replace(/\D/g, "");
+
+    if (!digits) {
+      return res.status(401).json({ message: "Invalid credentials" });
+    }
+
+    const candidates = new Set([rawPhone, digits, formatPhoneNumber(digits)]);
+
+    if (digits.length === 10) {
+      candidates.add(`91${digits}`);
+      candidates.add(`+91${digits}`);
+    } else if (digits.length === 12 && digits.startsWith("91")) {
+      const last10 = digits.slice(2);
+      candidates.add(last10);
+      candidates.add(`+${digits}`);
+    } else if (digits.length === 11 && digits.startsWith("0")) {
+      const last10 = digits.slice(1);
+      candidates.add(last10);
+      candidates.add(`91${last10}`);
+      candidates.add(`+91${last10}`);
+    }
+
+    const phoneCandidates = Array.from(candidates).filter(Boolean);
+    const user = await User.findOne({ phone: { $in: phoneCandidates } }).select("+password");
+
+    if (!user || !user.password || user.isDeleted) {
       return res.status(401).json({ message: "Invalid credentials" });
     }
 
@@ -246,7 +275,7 @@ export const loginUser = async (req, res) => {
     }
 
     if (!user.isEmailVerified) {
-      return res.status(403).json({ message: "Email not verified" });
+      return res.status(403).json({ message: "WhatsApp number not verified" });
     }
 
     const match = await bcrypt.compare(password, user.password);
@@ -264,6 +293,7 @@ export const loginUser = async (req, res) => {
         _id: user._id,
         name: user.name,
         email: user.email,
+        phone: user.phone,
         role: user.role,
         isBanned: user.isBanned,
       },
@@ -730,9 +760,32 @@ export const getMyProfile = async (req, res) => {
   }
 };
 
-//LOGOUT USER
-export const logoutUser = (req, res) => {
-  res.json({ message: "Logged out successfully" });
+//LOGOUT USER (revokes active session server-side & clears HTTP-only cookie)
+export const logoutUser = async (req, res) => {
+  try {
+    const authHeader = req.headers?.authorization || req.headers?.Authorization;
+    const token = authHeader?.startsWith("Bearer ")
+      ? authHeader.split(" ")[1]
+      : req.cookies?.token || null;
+
+    if (token && process.env.JWT_SECRET) {
+      try {
+        const jwtLib = (await import("jsonwebtoken")).default;
+        const decoded = jwtLib.verify(token, process.env.JWT_SECRET);
+        if (decoded?.id) {
+          await User.findByIdAndUpdate(decoded.id, { $inc: { tokenVersion: 1 } });
+        }
+      } catch {
+        // Ignore expired/invalid token during logout
+      }
+    }
+
+    clearSessionCookie(res);
+    res.json({ message: "Logged out successfully" });
+  } catch (error) {
+    clearSessionCookie(res);
+    res.json({ message: "Logged out successfully" });
+  }
 };
 
 /* ===========================
@@ -763,33 +816,62 @@ export const updatePassword = async (req, res) => {
 };
 
 /* ===========================
-   DELETE MY ACCOUNT
+   DELETE MY ACCOUNT (LEGACY ROUTE - NO BYPASS ALLOWED)
+   Redirects through strict OTP + active-order verification
 =========================== */
 export const deleteMe = async (req, res) => {
-  try {
-    await User.findByIdAndDelete(req.user._id);
-
-    res.json({ message: "Account deleted successfully" });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
+  return res.status(400).json({
+    code: "OTP_VERIFICATION_REQUIRED",
+    message:
+      "Direct account deletion is disabled. Please verify your WhatsApp OTP through the account deletion flow.",
+  });
 };
 
-// UPDATE CUSTOMER PROFILE
+// UPDATE CUSTOMER PROFILE (verified mobile number CANNOT be changed directly without OTP)
 export const updateCustomerProfile = async (req, res) => {
   try {
     const { name, email, phone, address } = req.body;
 
     const user = await User.findById(req.user._id);
 
-    if (!user) {
+    if (!user || user.isDeleted) {
       return res.status(404).json({ message: "User not found" });
     }
 
-    user.name = name ?? user.name;
-    user.email = email ?? user.email;
-    user.phone = phone ?? user.phone;
-    user.address = address ?? user.address;
+    // Block direct modification of verified mobile number — require WhatsApp OTP change flow
+    if (phone !== undefined && String(phone).trim() !== "") {
+      const incomingNorm = normalizeIndianPhone(phone);
+      const currentNorm = normalizeIndianPhone(user.phone);
+      if (incomingNorm && currentNorm && incomingNorm !== currentNorm) {
+        return res.status(400).json({
+          code: "PHONE_OTP_REQUIRED",
+          message:
+            "Verified mobile number cannot be changed directly. Please use the WhatsApp OTP mobile-number verification flow.",
+        });
+      }
+    }
+
+    if (email !== undefined && String(email).trim() !== "") {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+        return res.status(400).json({ message: "Please enter a valid email address" });
+      }
+      const existingEmail = await User.findOne({
+        email: cleanEmail,
+        _id: { $ne: user._id },
+      });
+      if (existingEmail) {
+        return res.status(409).json({ message: "Email address is already in use" });
+      }
+      user.email = cleanEmail;
+    }
+
+    if (name !== undefined && String(name).trim()) {
+      user.name = String(name).trim();
+    }
+    if (address !== undefined) {
+      user.address = String(address);
+    }
 
     const updatedUser = await user.save();
 
@@ -798,9 +880,13 @@ export const updateCustomerProfile = async (req, res) => {
       user: {
         _id: updatedUser._id,
         name: updatedUser.name,
-        email: updatedUser.email,
+        email: updatedUser.email || "",
         phone: updatedUser.phone,
         address: updatedUser.address,
+        profileImage: updatedUser.profileImage || { url: "", public_id: "" },
+        role: updatedUser.role,
+        authMethod: updatedUser.authMethod,
+        isPhoneVerified: updatedUser.isPhoneVerified,
         createdAt: updatedUser.createdAt,
       },
     });

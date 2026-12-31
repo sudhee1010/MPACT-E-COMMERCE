@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { TrendingUp, TrendingDown, ShoppingBag, Users, Package ,Star} from 'lucide-react';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from 'recharts';
 import api from "../api/axios";
+import { formatOrderNumber } from "../utils/formatOrderId";
 
 // Small Rupee icon component (keeps same API as lucide icons)
 const RupeeIcon = ({ size = 24, className = '' }) => (
@@ -64,7 +65,7 @@ export function Dashboard() {
           outOfStock: []
         })
         const mappedOrders = (ordersRes.data || []).map(o => ({
-          id: `#${o._id.slice(-6)}`,
+          id: `#${formatOrderNumber(o)}`,
           customer: o.user?.name || o.user?.email || '—',
           product: o.orderItems?.[0]?.product?.name || o.orderItems?.[0]?.name || '—',
           amount: currency(o.totalAmount || o.totalPrice || 0),

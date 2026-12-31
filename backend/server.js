@@ -36,6 +36,9 @@ import faqRoutes from "./routes/faqRoutes.js";
 import helpRoutes from "./routes/helpRoutes.js";
 import subscriberRoutes from "./routes/subscriberRoutes.js";
 import topOfferRoutes from "./routes/topOfferRoutes.js";
+import storeSettingsRoutes from "./routes/storeSettingsRoutes.js";
+import shiprocketRoutes from "./routes/shiprocketRoutes.js";
+import { handleShiprocketWebhook } from "./controllers/shiprocketController.js";
 
 
 dotenv.config();
@@ -49,17 +52,18 @@ app.set("trust proxy", 1);
 const allowedOrigins = [
   "https://www.mpact.fit",
   "https://mpact.fit",
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://localhost:5000",
-  "http://127.0.0.1:3000",
-  "http://127.0.0.1:5173",
+  // "http://localhost:3000",
+  // "http://localhost:5173",
+  // "http://localhost:5000",
+  // "http://127.0.0.1:3000",
+  // "http://127.0.0.1:5173",
 ];
 
 app.use(
   cors({
     origin: function (origin, callback) {
-      if (!origin || allowedOrigins.includes(origin) || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1")) {
+      // if (!origin || allowedOrigins.includes(origin) || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1")) {
+      if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
         callback(null, true);
@@ -71,7 +75,13 @@ app.use(
     exposedHeaders: ["set-cookie"],
   })
 );
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, res, buf) => {
+      req.rawBody = buf.toString("utf8");
+    },
+  })
+);
 app.use(cookieParser());
 app.use("/uploads", express.static("uploads"));
 cron.schedule("*/30 * * * *", cleanupUnverifiedUsers);
@@ -113,6 +123,10 @@ app.use("/api/faqs", faqRoutes);
 app.use("/api/help", helpRoutes);
 app.use("/api/subscribe", subscriberRoutes);
 app.use("/api/topoffers", topOfferRoutes);
+app.use("/api/store-settings", storeSettingsRoutes);
+app.use("/api/shiprocket", shiprocketRoutes);
+// Shiprocket rejects webhook URLs containing keywords like "shiprocket", "kartrocket", "sr", or "kr"
+app.post("/api/delivery/tracking-webhook", handleShiprocketWebhook);
 
 const PORT = process.env.PORT || 5000;
 

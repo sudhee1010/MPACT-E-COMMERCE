@@ -19,6 +19,7 @@ router.put(
 router.put("/:id/approve-return", protect, isAdmin, approveReturn);
 router.put("/:id/reject-return", protect, isAdmin, rejectReturn);
 router.put("/:id/mark-paid", protect, isAdmin, markCODAsPaid);
+router.post("/:id/collect-delivery", protect, isAdmin, markCODAsPaid);
 
 
 export default router;

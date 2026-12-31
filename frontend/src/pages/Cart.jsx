@@ -6,12 +6,16 @@ import {
   removeCartItemApi,
 } from "../api/cartApi";
 import { useCart } from "../context/CartContext";
+import { useAuth } from "../context/AuthContext";
 
 export default function Cart() {
+  const { user } = useAuth();
   const {
     cartItems,
     setCartItems,
     refreshCart,
+    updateGuestQty,
+    removeGuestItem,
     cartMeta
   } = useCart();
 
@@ -46,8 +50,13 @@ export default function Cart() {
     refreshCart();
   }, []);
 
-  // 🔥 UPDATE QUANTITY (SYNC WITH CONTEXT)
+  // 🔥 UPDATE QUANTITY (WORKS FOR BOTH GUEST AND AUTHENTICATED USERS)
   const updateQty = async (productId, quantity) => {
+    if (!user) {
+      updateGuestQty(productId, quantity);
+      return;
+    }
+
     try {
       if (quantity < 1) {
         const res = await removeCartItemApi(productId);
@@ -55,7 +64,6 @@ export default function Cart() {
         return;
       }
 
-      // Optimistic UI update
       setCartItems(prev =>
         prev.map(item =>
           item.product._id === productId
@@ -65,15 +73,19 @@ export default function Cart() {
       );
 
       await updateCartItemApi(productId, quantity);
-
     } catch (err) {
       console.log("Update qty error:", err);
-      refreshCart(); // rollback
+      refreshCart();
     }
   };
 
-  // 🔥 REMOVE ITEM
+  // 🔥 REMOVE ITEM (WORKS FOR BOTH GUEST AND AUTHENTICATED USERS)
   const removeItem = async (productId) => {
+    if (!user) {
+      removeGuestItem(productId);
+      return;
+    }
+
     try {
       const res = await removeCartItemApi(productId);
       setCartItems(res.data.items);

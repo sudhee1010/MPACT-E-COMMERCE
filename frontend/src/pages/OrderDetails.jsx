@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import api from "../api/axios";
 import toast from "react-hot-toast";
+import { formatOrderNumber } from "../utils/formatOrderId";
+import { trackOrderLive } from "../api/shiprocketApi";
 
 export default function OrderDetails() {
     const { id } = useParams();
@@ -13,6 +15,48 @@ export default function OrderDetails() {
     const [downloadingInvoice, setDownloadingInvoice] = useState(false);
     const [cancelling, setCancelling] = useState(false);
     const [returning, setReturning] = useState(false);
+    const [trackingLoading, setTrackingLoading] = useState(false);
+
+    const handleRefreshTracking = async () => {
+        if (trackingLoading || !order?._id) return;
+        setTrackingLoading(true);
+        try {
+            const { data } = await trackOrderLive(order._id);
+            setOrder((prev) => ({
+                ...prev,
+                orderStatus: data.orderStatus || prev.orderStatus,
+                paymentStatus: data.paymentStatus || prev.paymentStatus,
+                shiprocket: data.shiprocket || prev.shiprocket,
+            }));
+            toast.success(data.message || "Tracking updated");
+        } catch (err) {
+            toast.error(err.response?.data?.message || "Failed to fetch live tracking");
+        } finally {
+            setTrackingLoading(false);
+        }
+    };
+
+    const getTrackingStepIndex = (ord) => {
+        const srStatus = String(ord?.shiprocket?.status || "").toUpperCase();
+        if (ord?.orderStatus === "delivered" || srStatus === "DELIVERED") return 4;
+        if (srStatus.includes("OUT FOR DELIVERY")) return 3;
+        if (
+            ord?.orderStatus === "shipped" ||
+            srStatus.includes("TRANSIT") ||
+            srStatus.includes("SHIPPED") ||
+            srStatus.includes("PICKED UP")
+        )
+            return 2;
+        if (
+            ord?.orderStatus === "packed" ||
+            ord?.shiprocket?.awbCode ||
+            srStatus.includes("PICKUP") ||
+            srStatus.includes("AWB")
+        )
+            return 1;
+        if (ord?.orderStatus === "placed") return 0;
+        return -1;
+    };
 
     // Hard-coded shipping charge shown by the UI; backend enforces the same value.
     const SHIPPING_CHARGE = 40;
@@ -45,8 +89,7 @@ export default function OrderDetails() {
 
         try {
             const { data } = await api.post("/api/payment/create-order", {
-                orderId: order._id,
-                shippingCharge: SHIPPING_CHARGE
+                orderId: order._id
             });
 
             if (!data.razorpayOrderId) {
@@ -129,7 +172,7 @@ export default function OrderDetails() {
 
             const link = document.createElement("a");
             link.href = url;
-            link.download = `invoice-${order._id}.pdf`;
+            link.download = `INV-${formatOrderNumber(order)}.pdf`;
             document.body.appendChild(link);
             link.click();
 
@@ -243,6 +286,13 @@ export default function OrderDetails() {
         order?.paymentStatus === "pending" &&
         order?.orderStatus === "initiated";
 
+    const canDownloadInvoice =
+        order?.paymentStatus === "paid" ||
+        (order?.orderStatus !== "cancelled" &&
+            order?.orderStatus !== "initiated" &&
+            order?.paymentStatus !== "failed" &&
+            order?.paymentStatus !== "cancelled");
+
     return (
         <>
             <style>{`
@@ -344,6 +394,7 @@ export default function OrderDetails() {
                 }
 
                 .payment-paid { background: #22c55e; color: white; }
+                .payment-partially_paid { background: #0ea5e9; color: white; }
                 .payment-pending { background: #facc15; color: black; }
                 .payment-refunded { background: #f97316; color: white; }
                 .payment-cancelled { background: #dc2626; color: white; }
@@ -692,7 +743,7 @@ export default function OrderDetails() {
                 {/* Order Header */}
                 <div className="order-header">
                     <div>
-                        <h1 className="order-id">Order #{order._id}</h1>
+                        <h1 className="order-id">Order #{formatOrderNumber(order)}</h1>
                         <p className="order-date">
                             {new Date(order.createdAt).toLocaleString('en-IN', {
                                 weekday: 'long',
@@ -786,7 +837,7 @@ export default function OrderDetails() {
 
 
 
-                            {order.paymentStatus === "paid" && (
+                            {canDownloadInvoice && (
                                 <button
                                     className="action-btn invoice-btn"
                                     onClick={handleDownloadInvoice}
@@ -798,6 +849,125 @@ export default function OrderDetails() {
                         </div>
                     </div>
                 </div>
+
+                {/* Shipment & Live Tracking */}
+                {order.orderStatus !== "initiated" && (
+                    <div className="section">
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "1.25rem", paddingBottom: "0.5rem", borderBottom: "2px solid #facc15" }}>
+                            <h2 style={{ fontSize: "1.25rem", fontWeight: 600, color: "#facc15", margin: 0 }}>
+                                Shipment &amp; Live Tracking
+                            </h2>
+                            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                                {(order.shiprocket?.awbCode || order.shiprocket?.shipmentId) && (
+                                    <button
+                                        onClick={handleRefreshTracking}
+                                        disabled={trackingLoading}
+                                        className="action-btn retry-btn"
+                                        style={{ minWidth: "auto", padding: "8px 14px", fontSize: "0.85rem" }}
+                                    >
+                                        {trackingLoading ? "Syncing..." : "Refresh Live Tracking"}
+                                    </button>
+                                )}
+                                {order.shiprocket?.trackingUrl && (
+                                    <a
+                                        href={order.shiprocket.trackingUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="action-btn invoice-btn"
+                                        style={{ minWidth: "auto", padding: "8px 14px", fontSize: "0.85rem", textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+                                    >
+                                        Track on Shiprocket ↗
+                                    </a>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Visual Stepper */}
+                        {!["cancelled", "returned", "return_requested"].includes(order.orderStatus) && (
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: "8px", marginBottom: "1.5rem" }}>
+                                {["Placed", "Packed", "Shipped", "Out for Delivery", "Delivered"].map((label, idx) => {
+                                    const activeIdx = getTrackingStepIndex(order);
+                                    const done = idx <= activeIdx;
+                                    return (
+                                        <div key={label} style={{ textAlign: "center" }}>
+                                            <div
+                                                style={{
+                                                    width: 28,
+                                                    height: 28,
+                                                    borderRadius: "50%",
+                                                    margin: "0 auto 6px",
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    justifyContent: "center",
+                                                    fontSize: 12,
+                                                    fontWeight: 700,
+                                                    background: done ? "#22c55e" : "#374151",
+                                                    color: done ? "#fff" : "#9ca3af",
+                                                    border: done ? "2px solid #4ade80" : "2px solid #4b5563",
+                                                }}
+                                            >
+                                                {done ? "✓" : idx + 1}
+                                            </div>
+                                            <div style={{ fontSize: 11, color: done ? "#facc15" : "#9ca3af", fontWeight: done ? 600 : 400 }}>
+                                                {label}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {/* Courier & AWB Metadata */}
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "12px", background: "#1f1f1f", padding: "14px", borderRadius: "10px", border: "1px solid #374151" }}>
+                            <div>
+                                <div style={{ fontSize: 12, color: "#9ca3af" }}>Courier Partner</div>
+                                <div style={{ fontWeight: 600, marginTop: 4 }}>
+                                    {order.shiprocket?.courierName || "Assigning soon"}
+                                </div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 12, color: "#9ca3af" }}>AWB Tracking Number</div>
+                                <div style={{ fontWeight: 600, marginTop: 4, color: "#facc15" }}>
+                                    {order.shiprocket?.awbCode || "Pending dispatch"}
+                                </div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 12, color: "#9ca3af" }}>Shipment Status</div>
+                                <div style={{ fontWeight: 600, marginTop: 4 }}>
+                                    {order.shiprocket?.status || order.orderStatus.toUpperCase()}
+                                </div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 12, color: "#9ca3af" }}>Estimated Delivery</div>
+                                <div style={{ fontWeight: 600, marginTop: 4, color: "#4ade80" }}>
+                                    {order.shiprocket?.estimatedDeliveryDate || "Will update once shipped"}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Scan Timeline */}
+                        {order.shiprocket?.trackingHistory?.length > 0 && (
+                            <div style={{ marginTop: "1.25rem" }}>
+                                <h3 style={{ fontSize: "0.95rem", color: "#e5e7eb", marginBottom: "0.75rem" }}>
+                                    Shipment Activity Timeline
+                                </h3>
+                                <div style={{ display: "flex", flexDirection: "column", gap: "10px", borderLeft: "2px solid #facc15", paddingLeft: "14px" }}>
+                                    {order.shiprocket.trackingHistory.map((scan, idx) => (
+                                        <div key={idx} style={{ background: "#1f1f1f", padding: "10px 12px", borderRadius: "8px", border: "1px solid #374151" }}>
+                                            <div style={{ fontWeight: 600, fontSize: "0.9rem", color: idx === 0 ? "#facc15" : "#fff" }}>
+                                                {scan.activity || scan.status}
+                                            </div>
+                                            <div style={{ fontSize: "0.8rem", color: "#9ca3af", marginTop: 3 }}>
+                                                {scan.location ? `${scan.location} · ` : ""}
+                                                {scan.date}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Ordered Items */}
                 <div className="section">
@@ -875,17 +1045,72 @@ export default function OrderDetails() {
                         <div className="summary-row">
                             <span>Shipping charge</span>
                             <span>
-                                ₹{(order.shippingCharge ?? SHIPPING_CHARGE).toFixed(2)}
+                                {(order.shippingCharge ?? SHIPPING_CHARGE) > 0
+                                    ? `₹${(order.shippingCharge ?? SHIPPING_CHARGE).toFixed(2)}`
+                                    : "FREE"}
                             </span>
                         </div>
 
+                        {/* COD Fee */}
+                        {(order.codCharge || 0) > 0 && (
+                            <div className="summary-row">
+                                <span>
+                                    Additional COD Fee
+                                    {order.codFeeType === "percentage" && order.codFeeConfigSnapshot?.percentage
+                                        ? ` (${order.codFeeConfigSnapshot.percentage}%)`
+                                        : ""}
+                                </span>
+                                <span>
+                                    ₹{Number(order.codCharge).toFixed(2)}
+                                </span>
+                            </div>
+                        )}
+
                         {/* Total */}
                         <div className="summary-row total-row">
-                            <span>Total Amount</span>
+                            <span>Total Order Value</span>
                             <span>
                                 ₹{order.totalAmount.toFixed(2)}
                             </span>
                         </div>
+
+                        {/* COD Upfront Fee vs Delivery Balance Split */}
+                        {(order.paymentMethod || "").toUpperCase() === "COD" && (
+                            <div style={{ marginTop: "1rem", padding: "1rem", borderRadius: "10px", background: "#1f1f1f", border: "1px solid #374151" }}>
+                                <div style={{ fontSize: "0.9rem", fontWeight: 700, color: "#facc15", marginBottom: "0.6rem" }}>
+                                    COD Payment Breakdown
+                                </div>
+                                {(order.codCharge || 0) > 0 && (
+                                    <div className="summary-row" style={{ padding: "0.45rem 0" }}>
+                                        <span>
+                                            Upfront COD Fee (Razorpay)
+                                            {order.codFeePayment?.status === "paid" ? " · PAID" : ` · ${(order.codFeePayment?.status || "pending").toUpperCase()}`}
+                                        </span>
+                                        <span style={{ color: order.codFeePayment?.status === "paid" ? "#4ade80" : "#facc15", fontWeight: 600 }}>
+                                            ₹{Number(order.codFeePayment?.paidAmount || order.codCharge || 0).toFixed(2)}
+                                        </span>
+                                    </div>
+                                )}
+                                <div className="summary-row" style={{ padding: "0.45rem 0", borderBottom: "none" }}>
+                                    <span>
+                                        Remaining Delivery Balance
+                                        {order.deliveryPayment?.status === "collected" ? " · COLLECTED" : " · PAYABLE AT DELIVERY"}
+                                    </span>
+                                    <span style={{ color: order.deliveryPayment?.status === "collected" ? "#4ade80" : "#facc15", fontWeight: 700 }}>
+                                        ₹{Number(
+                                            order.deliveryPayment?.balanceAmount ??
+                                                Math.max(
+                                                    Number(order.totalAmount || 0) -
+                                                        (order.codFeePayment?.status === "paid"
+                                                            ? Number(order.codFeePayment?.paidAmount ?? order.codCharge ?? 0)
+                                                            : 0),
+                                                    0
+                                                )
+                                        ).toFixed(2)}
+                                    </span>
+                                </div>
+                            </div>
+                        )}
 
                     </div>
                 </div>

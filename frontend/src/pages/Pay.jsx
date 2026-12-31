@@ -492,6 +492,7 @@ import { getOrderByIdApi } from "../api/ordersApi";
 import { clearCartCouponApi } from "../api/cartApi";
 import { useCart } from "../context/CartContext";
 import toast from "react-hot-toast";
+import { fetchCheckoutShippingRates } from "../api/shiprocketApi";
 
 const Pay = () => {
   const navigate = useNavigate();
@@ -520,9 +521,131 @@ const Pay = () => {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const currentIsDirectBuy = directBuy || order?.orderType === "direct";
 
-  // Hard-coded shipping charge (₹40). UI-only constant; backend also
-  // enforces the same constant when creating the Razorpay order.
-  const SHIPPING_CHARGE = 40;
+  const [storeSettings, setStoreSettings] = useState({
+    shippingChargeEnabled: true,
+    shippingCharge: 40,
+    codEnabled: true,
+    codFeeType: "fixed",
+    codCharge: 0,
+    codPercentageFee: 0,
+    useDynamicShiprocketRates: true,
+  });
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [shippingRatesLoading, setShippingRatesLoading] = useState(false);
+  const [availableCouriers, setAvailableCouriers] = useState([]);
+  const [selectedCourier, setSelectedCourier] = useState(null);
+  const [rateSource, setRateSource] = useState("flat");
+  const [isPincodeServiceable, setIsPincodeServiceable] = useState(true);
+
+  const flatShippingCharge = storeSettings.shippingChargeEnabled
+    ? Math.max(Number(storeSettings.shippingCharge) || 0, 0)
+    : 0;
+
+  const effectiveShippingCharge = orderId
+    ? Number(order?.shippingCharge ?? flatShippingCharge)
+    : rateSource === "shiprocket" && selectedCourier
+    ? Math.max(Number(selectedCourier.freightCharge ?? selectedCourier.rate) || 0, 0)
+    : flatShippingCharge;
+
+  const codEnabled = Boolean(storeSettings.codEnabled);
+
+  const previewSubtotal =
+    order?.subtotal ??
+    (currentIsDirectBuy
+      ? Number(directProduct?.price || 0) * Number(directProduct?.qty || 1)
+      : cartItems.reduce(
+          (sum, item) => sum + (item.price || item.product?.price || 0) * item.quantity,
+          0
+        ));
+  const codCalculationBase = Math.max(previewSubtotal - (couponApplied ? Number(discount || 0) : Number(order?.discount || 0)), 0);
+
+  const effectiveCodCharge = !codEnabled
+    ? 0
+    : storeSettings.codFeeType === "percentage"
+    ? Math.round(Math.round(codCalculationBase * 100) * Math.max(Number(storeSettings.codPercentageFee) || 0, 0) / 100) / 100
+    : Math.round(Math.max(Number(storeSettings.codCharge) || 0, 0) * 100) / 100;
+
+  useEffect(() => {
+    const fetchStoreSettings = async () => {
+      try {
+        const { data } = await api.get("/api/store-settings");
+        setStoreSettings({
+          shippingChargeEnabled: Boolean(data.shippingChargeEnabled),
+          shippingCharge: Number(data.shippingCharge ?? 40),
+          codEnabled: Boolean(data.codEnabled),
+          codFeeType: data.codFeeType === "percentage" ? "percentage" : "fixed",
+          codCharge: Number(data.codCharge ?? data.codFixedFee ?? 0),
+          codPercentageFee: Number(data.codPercentageFee ?? 0),
+          useDynamicShiprocketRates: data.useDynamicShiprocketRates !== false,
+        });
+      } catch (err) {
+        console.error("Failed to fetch store settings:", err);
+      } finally {
+        setSettingsLoaded(true);
+      }
+    };
+
+    fetchStoreSettings();
+  }, []);
+
+  /* ================= FETCH DYNAMIC SHIPROCKET COURIER RATES ================= */
+  useEffect(() => {
+    if (orderId || !settingsLoaded) return;
+    if (!storeSettings.shippingChargeEnabled || !storeSettings.useDynamicShiprocketRates) {
+      setRateSource("flat");
+      setAvailableCouriers([]);
+      setSelectedCourier(null);
+      setIsPincodeServiceable(true);
+      return;
+    }
+
+    const pincode = String(shippingAddress?.pincode || "").trim();
+    if (!/^\d{6}$/.test(pincode)) return;
+
+    let cancelled = false;
+    const loadRates = async () => {
+      try {
+        setShippingRatesLoading(true);
+        const payload = {
+          pincode,
+          paymentMethod: "Razorpay",
+        };
+        if (directBuy && directProduct) {
+          payload.orderItems = [
+            {
+              product: directProduct._id,
+              qty: directProduct.qty || 1,
+              price: directProduct.price,
+            },
+          ];
+        }
+
+        const { data } = await fetchCheckoutShippingRates(payload);
+        if (cancelled) return;
+
+        setIsPincodeServiceable(data.serviceable !== false);
+        setRateSource(data.rateSource || "flat");
+        setAvailableCouriers(data.couriers || []);
+        setSelectedCourier(data.selectedCourier || data.couriers?.[0] || null);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Failed to fetch live Shiprocket rates:", err);
+          setRateSource("flat");
+          setAvailableCouriers([]);
+          setSelectedCourier(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setShippingRatesLoading(false);
+        }
+      }
+    };
+
+    loadRates();
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, settingsLoaded, storeSettings, shippingAddress?.pincode, directBuy, directProduct, cartItems.length]);
 
   const isCompletingOrderRef = useRef(false);
   const couponStateRef = useRef({ couponCode, couponApplied, discount });
@@ -600,13 +723,17 @@ const Pay = () => {
             const taxable = Math.max(currentSubtotal - discount, 0);
             const currentTax = Math.round(taxable * taxRate * 100) / 100;
             setTaxAmount(currentTax);
-            setFinalAmount(Math.round((taxable + currentTax + SHIPPING_CHARGE) * 100) / 100);
+            setFinalAmount(
+              Math.round((taxable + currentTax + effectiveShippingCharge) * 100) / 100
+            );
           } else {
             const draftTaxAmount = Math.round(currentSubtotal * taxRate * 100) / 100;
             setDiscount(0);
             setCouponApplied(false);
             setTaxAmount(draftTaxAmount);
-            setFinalAmount(Math.round((currentSubtotal + draftTaxAmount + SHIPPING_CHARGE) * 100) / 100);
+            setFinalAmount(
+              Math.round((currentSubtotal + draftTaxAmount + effectiveShippingCharge) * 100) / 100
+            );
           }
         } else if (directBuy && directProduct) {
           const directSubtotal = Number(directProduct.price || 0) * Number(directProduct.qty || 1);
@@ -615,7 +742,9 @@ const Pay = () => {
           const taxRate = 0.05;
           const draftTaxAmount = Math.round(directSubtotal * taxRate * 100) / 100;
           setTaxAmount(draftTaxAmount);
-          setFinalAmount(Math.round((directSubtotal + draftTaxAmount + SHIPPING_CHARGE) * 100) / 100);
+          setFinalAmount(
+            Math.round((directSubtotal + draftTaxAmount + effectiveShippingCharge) * 100) / 100
+          );
         }
       } catch (err) {
         console.error("Failed to fetch order summary:", err);
@@ -625,7 +754,7 @@ const Pay = () => {
     };
 
     fetchOrderSummary();
-  }, [orderId, cartItems, cartMeta, directBuy, directProduct]);
+  }, [orderId, cartItems, cartMeta, directBuy, directProduct, storeSettings, effectiveShippingCharge]);
 
   /* ================= BODY SCROLL LOCK ================= */
   useEffect(() => {
@@ -658,7 +787,11 @@ const Pay = () => {
         data = res.data;
       } else {
         // Draft order (before order creation in DB)
-        const payload = { code: couponCode.trim() };
+        const payload = {
+          code: couponCode.trim(),
+          pincode: shippingAddress?.pincode,
+          selectedCourierId: selectedCourier?.courierCompanyId,
+        };
         if (directBuy && directProduct) {
           payload.items = [
             {
@@ -677,7 +810,7 @@ const Pay = () => {
         subtotal: data.subtotal,
         discount: data.discount,
         taxAmount: data.taxAmount,
-        shippingCharge: data.shippingCharge || SHIPPING_CHARGE,
+        shippingCharge: data.shippingCharge ?? effectiveShippingCharge,
         totalAmount: data.totalAmount,
         appliedCoupon: { code: couponCode.trim(), discount: data.discount },
       };
@@ -714,7 +847,8 @@ const Pay = () => {
         orderId: createdOrderId,
         shippingAddress,
         couponCode: couponApplied && couponCode ? couponCode.trim() : undefined,
-        shippingCharge: SHIPPING_CHARGE,
+        shippingCharge: effectiveShippingCharge,
+        selectedCourierId: selectedCourier?.courierCompanyId,
       };
 
       if (directBuy && directProduct) {
@@ -753,6 +887,7 @@ const Pay = () => {
               orderId: createdOrderId,
               shippingAddress,
               couponCode: couponApplied && couponCode ? couponCode.trim() : undefined,
+              selectedCourierId: selectedCourier?.courierCompanyId,
             };
 
             if (directBuy && directProduct) {
@@ -801,68 +936,173 @@ const Pay = () => {
     }
   };
 
-  /* ================= COD ================= */
+  /* ================= COD (UPFRONT COD FEE VIA RAZORPAY + BALANCE AT DELIVERY) ================= */
   const handleCOD = async () => {
     if (isCodDisabled) return;
 
     try {
       setIsCodDisabled(true);
       let createdOrderId = orderId || order?._id;
-      let createdOrder;
 
-      if (createdOrderId) {
-        const { data } = await api.put("/api/orders/update-payment-method", {
-          orderId: createdOrderId,
-          paymentMethod: "COD",
-        });
-        createdOrder = data;
-      } else {
-        const orderPayload = {
-          shippingAddress,
-          paymentMethod: "COD",
-        };
+      const codFeePayload = {
+        orderId: createdOrderId,
+        shippingAddress,
+        selectedCourierId: selectedCourier?.courierCompanyId,
+      };
 
-        if (directBuy && directProduct) {
-          orderPayload.orderItems = [
-            {
-              product: directProduct._id,
-              name: directProduct.name,
-              qty: directProduct.qty,
-              price: directProduct.price,
-              image: directProduct.image,
-            },
-          ];
-        }
-
-        if (couponApplied && couponCode) {
-          orderPayload.couponCode = couponCode.trim();
-        }
-
-        console.log("Selected Payment Method: COD");
-        console.log("Request Payload:", orderPayload);
-
-        const { data } = await api.post("/api/orders", orderPayload);
-        createdOrder = data;
-        createdOrderId = data._id;
+      if (directBuy && directProduct) {
+        codFeePayload.orderItems = [
+          {
+            product: directProduct._id,
+            name: directProduct.name,
+            qty: directProduct.qty,
+            price: directProduct.price,
+            image: directProduct.image,
+          },
+        ];
       }
 
-      isCompletingOrderRef.current = true;
-      if (!directBuy) {
-        await refreshCart();
+      if (couponApplied && couponCode) {
+        codFeePayload.couponCode = couponCode.trim();
       }
-      toast.success("Order placed successfully (Cash on Delivery)");
-      navigate("/order-success", { state: { orderId: createdOrderId } });
+
+      // 1. Ask backend to calculate authoritative COD fee & create Razorpay order for COD FEE ONLY
+      const { data: codOrderData } = await api.post(
+        "/api/payment/create-cod-fee-order",
+        codFeePayload
+      );
+
+      createdOrderId = codOrderData.orderId || createdOrderId;
+
+      // 2. If configured COD fee is ₹0, confirm COD order directly without Razorpay
+      if (!codOrderData.requiresUpfrontPayment) {
+        if (createdOrderId) {
+          await api.put("/api/orders/update-payment-method", {
+            orderId: createdOrderId,
+            paymentMethod: "COD",
+          });
+        } else {
+          const { data } = await api.post("/api/orders", {
+            ...codFeePayload,
+            paymentMethod: "COD",
+          });
+          createdOrderId = data._id;
+        }
+
+        isCompletingOrderRef.current = true;
+        if (!directBuy) {
+          await refreshCart();
+        }
+        toast.success("Order placed successfully (Cash on Delivery)");
+        navigate("/order-success", { state: { orderId: createdOrderId } });
+        return;
+      }
+
+      // 3. Upfront COD fee (> 0): Launch Razorpay for COD FEE ONLY
+      const options = {
+        key: codOrderData.key,
+        amount: codOrderData.amount,
+        currency: codOrderData.currency || "INR",
+        name: "MPACT",
+        description: `Upfront COD Fee (₹${Number(codOrderData.codFee).toFixed(
+          2
+        )}) · Balance ₹${Number(codOrderData.deliveryBalance).toFixed(2)} at Delivery`,
+        order_id: codOrderData.razorpayOrderId,
+
+        handler: async function (response) {
+          isCompletingOrderRef.current = true;
+          try {
+            const { data: verifyData } = await api.post(
+              "/api/payment/verify-cod-fee",
+              {
+                orderId: createdOrderId,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              }
+            );
+
+            const finalOrderId = verifyData.order?._id || createdOrderId;
+            if (!directBuy) {
+              await refreshCart();
+            }
+            toast.success(
+              `COD fee paid! ₹${Number(
+                verifyData.order?.deliveryPayment?.balanceAmount ??
+                  codOrderData.deliveryBalance
+              ).toFixed(2)} payable at delivery.`
+            );
+            navigate("/order-success", { state: { orderId: finalOrderId } });
+          } catch (verifyErr) {
+            console.error("COD fee verification failed:", verifyErr);
+            isCompletingOrderRef.current = false;
+            setIsCodDisabled(false);
+            toast.error(
+              verifyErr.response?.data?.message ||
+                "COD fee payment verification failed. Order was not confirmed."
+            );
+          }
+        },
+
+        modal: {
+          ondismiss: async function () {
+            document.body.style.overflow = "auto";
+            try {
+              await api.post("/api/payment/cod-fee-failed", {
+                orderId: createdOrderId,
+                reason: "Customer cancelled upfront COD fee payment",
+              });
+            } catch (e) {
+              console.error("Failed to record COD fee dismissal:", e);
+            }
+            setShowCancelModal(true);
+            setIsCodDisabled(false);
+            toast.error("COD fee payment was not completed. Your COD order was not confirmed.");
+          },
+        },
+
+        prefill: {
+          name: shippingAddress?.name || "",
+          email: shippingAddress?.email || "",
+          contact: shippingAddress?.phone || "",
+        },
+
+        theme: { color: "#facc15" },
+      };
+
+      const razorpay = new window.Razorpay(options);
+      razorpay.on("payment.failed", async function (resp) {
+        try {
+          await api.post("/api/payment/cod-fee-failed", {
+            orderId: createdOrderId,
+            reason: resp?.error?.description || "COD fee payment failed",
+          });
+        } catch (e) {
+          console.error("Failed to record COD fee failure:", e);
+        }
+        setIsCodDisabled(false);
+        toast.error("COD fee payment failed. Order was not confirmed.");
+      });
+      razorpay.open();
     } catch (err) {
       console.error(err);
       setIsCodDisabled(false);
-      toast.error(err.response?.data?.message || "Failed to place order");
+      toast.error(err.response?.data?.message || "Failed to initiate COD order");
     }
   };
 
-  if (loading) return <p style={{ color: "white", textAlign: "center", paddingTop: "40px" }}>Loading...</p>;
+  if (loading || !settingsLoaded) {
+    return (
+      <p style={{ color: "white", textAlign: "center", paddingTop: "40px" }}>
+        Loading...
+      </p>
+    );
+  }
 
-  // totalWithShipping: finalAmount state now consistently includes the shipping charge in all states.
-  const totalWithShipping = Number(finalAmount || 0);
+  const onlineTotal = orderId
+    ? Math.round((Number(finalAmount || 0) - Number(order?.codCharge || 0)) * 100) / 100
+    : Number(finalAmount || 0);
+  const codTotal = Math.round((onlineTotal + effectiveCodCharge) * 100) / 100;
 
   const subtotal =
     order?.subtotal ??
@@ -916,8 +1156,22 @@ const Pay = () => {
           font-size: clamp(16px, 4.5vw, 20px);
           font-weight: bold;
           color: #facc15;
-          margin-bottom: 20px;
+          margin-bottom: 12px;
           gap: 8px;
+        }
+
+        .pay-cod-total {
+          display: flex;
+          justify-content: space-between;
+          font-size: clamp(13px, 3.5vw, 15px);
+          color: #e5e5e5;
+          margin-bottom: 18px;
+          gap: 8px;
+        }
+
+        .pay-free-tag {
+          color: #22c55e;
+          font-weight: 600;
         }
 
         .pay-coupon-box {
@@ -1166,26 +1420,191 @@ const Pay = () => {
             <span>₹{taxAmount.toFixed(2)}</span>
           </div>
 
+          {/* Live Shiprocket Courier Selection */}
+          {!orderId && shippingRatesLoading && (
+            <div
+              style={{
+                margin: "10px 0 14px",
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "#262626",
+                border: "1px solid #3f3f46",
+                fontSize: 12,
+                color: "#d1d5db",
+              }}
+            >
+              Fetching live courier rates for {shippingAddress?.pincode}...
+            </div>
+          )}
+
+          {!orderId && !shippingRatesLoading && !isPincodeServiceable && (
+            <div
+              style={{
+                margin: "10px 0 14px",
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "rgba(239,68,68,0.12)",
+                border: "1px solid rgba(239,68,68,0.45)",
+                fontSize: 12,
+                color: "#f87171",
+              }}
+            >
+              Delivery pincode {shippingAddress?.pincode} is not serviceable via Shiprocket.
+            </div>
+          )}
+
+          {!orderId && rateSource === "shiprocket" && availableCouriers.length > 0 && (
+            <div style={{ margin: "12px 0 16px" }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: "#facc15",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.5px",
+                  marginBottom: 8,
+                }}
+              >
+                Select Delivery Partner (Live Rates)
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 190, overflowY: "auto" }}>
+                {availableCouriers.slice(0, 5).map((courier) => {
+                  const isSelected =
+                    Number(selectedCourier?.courierCompanyId) ===
+                    Number(courier.courierCompanyId);
+                  return (
+                    <button
+                      key={courier.courierCompanyId}
+                      type="button"
+                      onClick={() => setSelectedCourier(courier)}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        width: "100%",
+                        textAlign: "left",
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        border: isSelected ? "1.5px solid #facc15" : "1px solid #3f3f46",
+                        background: isSelected ? "rgba(250, 204, 21, 0.1)" : "#232323",
+                        color: "#fff",
+                        cursor: "pointer",
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <span>{courier.courierName}</span>
+                          {courier.isRecommended && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                padding: "1px 6px",
+                                borderRadius: 999,
+                                background: "#facc15",
+                                color: "#000",
+                                fontWeight: 700,
+                              }}
+                            >
+                              Recommended
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>
+                          {courier.etd ? `Est. ${courier.etd}` : courier.mode}
+                          {courier.mode ? ` · ${courier.mode}` : ""}
+                        </div>
+                      </div>
+                      <div style={{ fontWeight: 700, fontSize: 13, color: "#facc15", whiteSpace: "nowrap" }}>
+                        ₹{Number(courier.freightCharge ?? courier.rate).toFixed(2)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Shipping charge */}
           <div className="pay-row">
-            <span>Shipping charge</span>
-            <span>₹{SHIPPING_CHARGE}</span>
+            <span>
+              Shipping charge
+              {rateSource === "shiprocket" && selectedCourier?.courierName
+                ? ` (${selectedCourier.courierName})`
+                : ""}
+            </span>
+            {effectiveShippingCharge > 0 ? (
+              <span>₹{effectiveShippingCharge.toFixed(2)}</span>
+            ) : (
+              <span className="pay-free-tag">FREE</span>
+            )}
           </div>
+
+          {/* COD fee (shown when COD is enabled) */}
+          {codEnabled && (
+            <div className="pay-row">
+              <span>
+                Additional COD fee
+                {storeSettings.codFeeType === "percentage" && Number(storeSettings.codPercentageFee) > 0
+                  ? ` (${storeSettings.codPercentageFee}%)`
+                  : ""}
+              </span>
+              {effectiveCodCharge > 0 ? (
+                <span>₹{effectiveCodCharge.toFixed(2)}</span>
+              ) : (
+                <span className="pay-free-tag">FREE</span>
+              )}
+            </div>
+          )}
 
           <hr className="pay-divider" />
 
-          <div className="pay-total">
-            <span>Total</span>
-            <span>₹{totalWithShipping.toFixed(2)}</span>
+          <div
+            className="pay-total"
+            style={{ marginBottom: codEnabled && effectiveCodCharge > 0 ? "10px" : "20px" }}
+          >
+            <span>Prepaid Total</span>
+            <span>₹{onlineTotal.toFixed(2)}</span>
           </div>
 
+          {codEnabled && effectiveCodCharge > 0 && (
+            <div
+              style={{
+                background: "rgba(250, 204, 21, 0.08)",
+                border: "1px solid rgba(250, 204, 21, 0.35)",
+                borderRadius: 10,
+                padding: "10px 12px",
+                marginBottom: 16,
+                fontSize: 12,
+                lineHeight: 1.5,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: "#facc15", marginBottom: 4 }}>
+                <span>Total Order Value (COD)</span>
+                <span>₹{codTotal.toFixed(2)}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", color: "#e5e7eb" }}>
+                <span>Pay Now via Razorpay (COD Fee)</span>
+                <strong>₹{effectiveCodCharge.toFixed(2)}</strong>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", color: "#cbd5e1" }}>
+                <span>Remaining Payable at Delivery</span>
+                <strong>₹{onlineTotal.toFixed(2)}</strong>
+              </div>
+            </div>
+          )}
+
           <button className="pay-btn" onClick={handlePay} disabled={isPayDisabled}>
-            PROCEED TO PAY
+            PROCEED TO PAY (₹{onlineTotal.toFixed(2)})
           </button>
 
-          <button className="pay-cod-btn" onClick={handleCOD} disabled={isCodDisabled}>
-            CASH ON DELIVERY
-          </button>
+          {codEnabled && (
+            <button className="pay-cod-btn" onClick={handleCOD} disabled={isCodDisabled}>
+              {effectiveCodCharge > 0
+                ? `COD · PAY ₹${effectiveCodCharge.toFixed(2)} FEE NOW`
+                : "CASH ON DELIVERY"}
+            </button>
+          )}
         </div>
 
         {/* CANCEL MODAL */}

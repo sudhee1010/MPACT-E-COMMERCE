@@ -2,11 +2,21 @@ import axios from "axios";
 
 const getStoredToken = () => {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("authToken") || sessionStorage.getItem("authToken");
+  return sessionStorage.getItem("authToken") || null;
 };
 
+// const isLocalDev =
+//   import.meta.env.DEV &&
+//   typeof window !== "undefined" &&
+//   (window.location.hostname === "localhost" ||
+//     window.location.hostname === "127.0.0.1");
+
 const api = axios.create({
-  baseURL: "https://mpact-e-commerce-2-elbb.onrender.com/api",
+  baseURL: import.meta.env.VITE_API_URL
+    ? `${import.meta.env.VITE_API_URL}/api`
+    // : isLocalDev
+    // ? "http://localhost:5000/api"
+    : "https://mpact-e-commerce-2-elbb.onrender.com/api",
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",

@@ -16,6 +16,7 @@ import {
   HelpingHandIcon,
    Star,
    Tag,
+   Truck,
 } from "lucide-react";
 
 export function AdminLayout() {
@@ -59,8 +60,8 @@ export function AdminLayout() {
   ];
 
   const settingsItems = [
+    { label: "Shipping & COD", path: "/settings", icon: Truck },
     { label: "Personal Settings", path: "/personalsettings", icon: Users },
-    // { label: "Global Settings", path: "/settings", icon: Settings },
   ];
 
 
@@ -195,10 +196,12 @@ export function AdminLayout() {
           <header className="bg-[#0f0f0f] border-b border-gray-800 p-4 flex items-center justify-between sticky top-0 z-30 header-height">
             <div className="flex items-center gap-4 h-full">
               <h2 className="capitalize text-lg md:text-xl font-semibold header-title">
-                {location.pathname
-                  .replace("/admin/", "")
-                  .replace("/", "")
-                  .replace(/-/g, " ") || "Dashboard"}
+                {location.pathname === "/settings"
+                  ? "Shipping & COD Settings"
+                  : location.pathname
+                      .replace("/admin/", "")
+                      .replace("/", "")
+                      .replace(/-/g, " ") || "Dashboard"}
               </h2>
             </div>
             

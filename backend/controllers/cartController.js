@@ -394,3 +394,126 @@ export const removeCoupon = async (req, res) => {
   }
 };
 
+/* =========================================================
+   SAFE GUEST CART MERGE AFTER OTP AUTHENTICATION
+   POST /api/cart/merge
+   Body: { items: [{ productId, quantity }] }
+   - Revalidates products, active status, live DB prices & stock
+   - Prevents unintended duplicate quantities (uses safe max merge)
+   - Skips unavailable products safely and returns notices
+========================================================= */
+export const mergeGuestCart = async (req, res) => {
+  try {
+    const guestItems = Array.isArray(req.body?.items) ? req.body.items : [];
+
+    let cart = await Cart.findOne({ user: req.user._id });
+    if (!cart) {
+      cart = new Cart({ user: req.user._id, items: [] });
+    }
+
+    const skippedItems = [];
+    let mergedCount = 0;
+
+    for (const raw of guestItems) {
+      const productId = String(raw?.productId || raw?.product?._id || raw?.product || "").trim();
+      const requestedQty = Math.floor(Number(raw?.quantity || raw?.qty || 0));
+
+      if (!productId || !Number.isFinite(requestedQty) || requestedQty < 1) {
+        continue;
+      }
+
+      let product;
+      try {
+        product = await Product.findById(productId);
+      } catch {
+        product = null;
+      }
+
+      if (!product || product.isActive === false) {
+        skippedItems.push({ productId, reason: "Product is no longer available" });
+        continue;
+      }
+
+      if (typeof product.countInStock === "number" && product.countInStock <= 0) {
+        skippedItems.push({
+          productId,
+          name: product.name,
+          reason: "Product is out of stock",
+        });
+        continue;
+      }
+
+      const maxStock =
+        typeof product.countInStock === "number" && product.countInStock > 0
+          ? product.countInStock
+          : requestedQty;
+
+      const existingItem = cart.items.find(
+        (item) => item.product.toString() === product._id.toString()
+      );
+
+      const originalPrice = product.originalPrice || product.price;
+
+      if (existingItem) {
+        // Safe idempotent merge: prevent unintended duplicate doubling on repeated merges/logins
+        existingItem.quantity = Math.min(Math.max(existingItem.quantity, requestedQty), maxStock);
+        existingItem.price = product.price;
+        existingItem.originalPrice = originalPrice;
+      } else {
+        cart.items.push({
+          product: product._id,
+          quantity: Math.min(requestedQty, maxStock),
+          price: product.price,
+          originalPrice,
+        });
+      }
+      mergedCount += 1;
+    }
+
+    // Revalidate all existing items in cart against live DB prices & stock
+    const validProductIds = cart.items.map((i) => i.product);
+    const liveProducts = await Product.find({ _id: { $in: validProductIds }, isActive: { $ne: false } });
+    const liveMap = new Map(liveProducts.map((p) => [p._id.toString(), p]));
+
+    cart.items = cart.items
+      .filter((item) => liveMap.has(item.product.toString()))
+      .map((item) => {
+        const prod = liveMap.get(item.product.toString());
+        const stockCap =
+          typeof prod.countInStock === "number" && prod.countInStock > 0
+            ? prod.countInStock
+            : item.quantity;
+        item.quantity = Math.min(Math.max(item.quantity, 1), stockCap);
+        item.price = prod.price;
+        item.originalPrice = prod.originalPrice || prod.price;
+        return item;
+      });
+
+    cart.totalPrice = calculateTotal(cart.items);
+    await cart.save();
+
+    const populatedCart = await Cart.findOne({ user: req.user._id }).populate(
+      "items.product",
+      "name price originalPrice discountPercent images countInStock"
+    );
+
+    const TAX_RATE = 0.05;
+    const totalPrice = populatedCart?.totalPrice || 0;
+    const taxAmount = Math.round(totalPrice * TAX_RATE * 100) / 100;
+    const totalWithTax = Math.round((totalPrice + taxAmount) * 100) / 100;
+
+    res.json({
+      items: populatedCart?.items || [],
+      totalPrice,
+      taxAmount,
+      totalWithTax,
+      appliedCoupon: populatedCart?.appliedCoupon || null,
+      mergedCount,
+      skippedItems,
+    });
+  } catch (error) {
+    console.error("Merge Guest Cart Error:", error);
+    res.status(500).json({ message: "Failed to merge guest cart" });
+  }
+};
+

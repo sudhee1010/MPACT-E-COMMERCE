@@ -1,73 +1,65 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import api from "../api/axios";
 import toast from "react-hot-toast";
-// import { useCart } from "./CartContext";
-
 
 const AuthContext = createContext();
 
-const getStoredToken = () => {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("authToken") || sessionStorage.getItem("authToken");
-};
-
-const setStoredToken = (token) => {
+const setSessionToken = (token) => {
   if (typeof window === "undefined") return;
+  // Never store long-lived auth tokens in localStorage
+  localStorage.removeItem("authToken");
   if (token) {
-    localStorage.setItem("authToken", token);
+    sessionStorage.setItem("authToken", token);
   } else {
-    localStorage.removeItem("authToken");
     sessionStorage.removeItem("authToken");
   }
 };
 
-const clearStoredToken = () => {
+const clearSessionToken = () => {
   if (typeof window === "undefined") return;
   localStorage.removeItem("authToken");
   sessionStorage.removeItem("authToken");
 };
 
-/* =========================
-   PROVIDER
-========================= */
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  // const { setCartItems } = useCart();
 
+  const refreshProfile = async () => {
+    try {
+      const res = await api.get("/api/auth/profile");
+      const fetchedUser = res.data?.user || res.data;
+      setUser(fetchedUser || null);
+      return fetchedUser || null;
+    } catch (error) {
+      if (error.response?.status !== 401 && error.response?.status !== 403) {
+        console.log("Profile fetch error:", error);
+      }
+      clearSessionToken();
+      setUser(null);
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchProfile = async () => {
-      const token = getStoredToken();
-
-      if (!token) {
-        setUser(null);
-        setLoading(false);
-        return;
+    // Migrate away from any legacy localStorage token
+    if (typeof window !== "undefined") {
+      const legacy = localStorage.getItem("authToken");
+      if (legacy && !sessionStorage.getItem("authToken")) {
+        sessionStorage.setItem("authToken", legacy);
       }
-
-      try {
-        const res = await api.get("/api/auth/profile");
-        setUser(res.data?.user || res.data);
-      } catch (error) {
-        if (error.response?.status !== 401) {
-          console.log("Profile fetch error:", error);
-        }
-        clearStoredToken();
-        setUser(null);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchProfile();
+      localStorage.removeItem("authToken");
+    }
+    refreshProfile();
   }, []);
-
-
 
   const login = (userData, token) => {
     setUser(userData);
-    setStoredToken(token);
+    if (token) {
+      setSessionToken(token);
+    }
   };
 
   const logout = async () => {
@@ -76,27 +68,20 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       console.log("Logout error", error);
     } finally {
-      clearStoredToken();
+      clearSessionToken();
       setUser(null);
       toast.success("Logged out successfully");
       window.location.href = "/";
     }
   };
 
-  useEffect(() => {
-    if (!user) return;
-  }, [user]);
-
-
-
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, login, logout }}>
+    <AuthContext.Provider
+      value={{ user, setUser, loading, login, logout, refreshProfile }}
+    >
       {children}
     </AuthContext.Provider>
   );
 };
 
-/* =========================
-   CUSTOM HOOK
-========================= */
 export const useAuth = () => useContext(AuthContext);

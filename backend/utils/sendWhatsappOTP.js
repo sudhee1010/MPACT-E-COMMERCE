@@ -1,5 +1,6 @@
 import axios from "axios";
 import dotenv from "dotenv";
+import { formatOrderNumber } from "./formatOrderId.js";
 
 dotenv.config();
 
@@ -46,19 +47,24 @@ const sendWhatsAppTemplate = async ({
     Accept: "application/json"
   };
 
+  const isOtpTemplate =
+    templateId &&
+    process.env.HAPPILEE_OTP_TEMPLATE_ID &&
+    String(templateId) === String(process.env.HAPPILEE_OTP_TEMPLATE_ID);
+
+  const safeLoggedParams = isOtpTemplate
+    ? sanitizedTemplateParams.map((p) => ({ name: p.name, value: "***REDACTED***" }))
+    : sanitizedTemplateParams;
+
   console.log("====================================");
   console.log("WHATSAPP REQUEST");
   console.log("====================================");
   console.log("Request URL:", url);
   console.log("HTTP Method:", "POST");
   console.log("Headers:", headers);
-  console.log("Request Body:", JSON.stringify(payload, null, 2));
   console.log("Phone Number:", phone);
   console.log("Template ID:", templateId);
-  console.log(
-    "Template Params:",
-    JSON.stringify(templateParams, null, 2)
-  );
+  console.log("Template Params:", JSON.stringify(safeLoggedParams, null, 2));
 
   try {
     const response = await axios.post(url, payload, {
@@ -97,7 +103,10 @@ const sendWhatsAppTemplate = async ({
         {
           url,
           headers,
-          payload
+          payload: {
+            ...payload,
+            template_params: safeLoggedParams,
+          },
         },
         null,
         2
@@ -116,6 +125,15 @@ const normalizePhoneNumber = (phone) => {
   return String(phone)
     .replace(/[^\d+]/g, "")
     .trim();
+};
+
+const formatAmountNumber = (value) => {
+  const amount = Number(value || 0);
+
+  return new Intl.NumberFormat("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(amount);
 };
 
 const formatCurrency = (value) => {
@@ -206,7 +224,7 @@ export const sendOrderConfirmation = async (order) => {
     const user = order.user || {};
     const shippingAddress = order.shippingAddress || {};
 
-    const customerName = user.name || "Customer";
+    const customerName = shippingAddress.name || user.name || "Customer";
 
     const phone = normalizePhoneNumber(
       user.phone ||
@@ -301,66 +319,41 @@ export const sendOrderConfirmation = async (order) => {
       .join(", ");
 
     // -----------------------------------------------------
-    // WhatsApp message summary
-    //
-    // REMOVED:
-    // ❌ Second Order ID
-    // ❌ Individual Price
-    // ❌ Estimated Delivery Date
-    //
-    // KEPT:
-    // ✅ Customer Name
-    // ✅ Order Date
-    // ✅ Products
-    // ✅ Grand Total
-    // ✅ Payment Method
-    // ✅ Payment Status
-    // ✅ Delivery Address
+    // Build template parameters matching the approved Happilee template:
+    //   Hi {{1}},
+    //   Thank you for shopping with MPACT.
+    //   Your order #{{2}} has been placed successfully.
+    //   Total Amount: ₹{{3}}
     // -----------------------------------------------------
 
-    const messageSummary = [
-      `Customer Name: ${customerName}`,
+    const isCodOrder = (order.paymentMethod || "").toLowerCase() === "cod";
+    const codFeePaid =
+      isCodOrder && order.codFeePayment?.status === "paid"
+        ? Number(order.codFeePayment?.paidAmount ?? order.codCharge ?? 0)
+        : 0;
+    const deliveryBalance = isCodOrder
+      ? Number(
+          order.deliveryPayment?.balanceAmount ??
+            Math.max(Number(order.totalAmount || 0) - codFeePaid, 0)
+        )
+      : 0;
 
-      `Order Date: ${formatDisplayDate(
-        order.createdAt
-      )}`,
+    const orderNumberValue = formatOrderNumber(order);
+    const formattedTotal = formatAmountNumber(order.totalAmount || 0);
 
-      `Products: ${
-        productLines || "Not available"
-      }`,
+    let totalAmountParam = formattedTotal;
+    if (isCodOrder && codFeePaid > 0) {
+      totalAmountParam = `${formattedTotal} (COD Fee Paid Online: ₹${formatAmountNumber(
+        codFeePaid
+      )}, Payable at Delivery: ₹${formatAmountNumber(deliveryBalance)})`;
+    } else if (isCodOrder) {
+      totalAmountParam = `${formattedTotal} (Cash on Delivery)`;
+    }
 
-      `Grand Total: ${formatCurrency(
-        order.totalAmount || 0
-      )}`,
-
-      `Payment Method: ${
-        order.paymentMethod || "Unknown"
-      }`,
-
-      `Payment Status: ${
-        order.paymentStatus || "Unknown"
-      }`,
-
-      `Delivery Address: ${
-        deliveryAddress || "Not available"
-      }`
-    ].join(" | ");
-
-    // -----------------------------------------------------
-    // Validate template variables
-    // -----------------------------------------------------
-
-    if (
-      !productLines ||
-      !messageSummary.trim()
-    ) {
+    if (!orderNumberValue || !totalAmountParam) {
       console.error("====================================");
-      console.error(
-        "FUNCTION NAME: sendOrderConfirmation"
-      );
-      console.error(
-        "Order confirmation failed: template variables are empty"
-      );
+      console.error("FUNCTION NAME: sendOrderConfirmation");
+      console.error("Order confirmation failed: template variables are empty");
       console.error("====================================");
 
       return false;
@@ -368,6 +361,7 @@ export const sendOrderConfirmation = async (order) => {
 
     // -----------------------------------------------------
     // Template parameters
+    // NOTE: Template already includes "#" before {{2}} and "₹" before {{3}}.
     // -----------------------------------------------------
 
     const templateParams = [
@@ -377,11 +371,11 @@ export const sendOrderConfirmation = async (order) => {
       },
       {
         name: "2",
-        value: String(order._id)
+        value: orderNumberValue
       },
       {
         name: "3",
-        value: messageSummary
+        value: totalAmountParam
       }
     ];
 

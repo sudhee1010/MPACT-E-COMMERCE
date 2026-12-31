@@ -1,6 +1,7 @@
 import React from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import Footer from "../components/Footer";
+import { formatOrderNumber } from "../utils/formatOrderId";
 
 export default function OrderSuccess() {
   const navigate = useNavigate();
@@ -213,7 +214,7 @@ export default function OrderSuccess() {
           </p>
           {orderId && (
             <p style={{ marginBottom: "20px", opacity: 0.8 }}>
-              Order ID: <strong>{orderId}</strong>
+              Order ID: <strong>#{formatOrderNumber(orderId)}</strong>
             </p>
           )}
 

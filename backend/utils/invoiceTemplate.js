@@ -1,3 +1,5 @@
+import { formatOrderNumber } from "./formatOrderId.js";
+
 export const invoiceTemplate = (order) => `
 <!DOCTYPE html>
 <html>
@@ -50,7 +52,7 @@ export const invoiceTemplate = (order) => `
   </div>
 
   <div class="box">
-    <strong>Order ID:</strong> ${order._id}<br/>
+    <strong>Order ID:</strong> #${formatOrderNumber(order)}<br/>
     <strong>Date:</strong> ${new Date(order.createdAt).toLocaleDateString("en-IN")}<br/>
     <strong>Status:</strong> PAID
   </div>
@@ -83,7 +85,12 @@ export const invoiceTemplate = (order) => `
   ${order.discount > 0 ? `<p class="total">Discount ${order.appliedCoupon?.code ? `(${order.appliedCoupon.code})` : ""}: -₹ ${order.discount.toFixed(2)}</p>` : ""}
   <p class="total">Tax: ₹ ${order.taxAmount.toFixed(2)}</p>
   <p class="total">Shipping Charge: ₹ ${(order.shippingCharge ?? 40).toFixed(2)}</p>
-  <p class="total">Total: ₹ ${order.totalAmount.toFixed(2)}</p>
+  ${(order.codCharge || 0) > 0 ? `<p class="total">COD Fee: ₹ ${order.codCharge.toFixed(2)}</p>` : ""}
+  <p class="total">Total Order Value: ₹ ${order.totalAmount.toFixed(2)}</p>
+  ${(order.paymentMethod || "").toUpperCase() === "COD" && order.codFeePayment?.status === "paid" ? `
+    <p class="total">COD Fee Paid Upfront (Online): ₹ ${(order.codFeePayment.paidAmount ?? order.codCharge ?? 0).toFixed(2)}</p>
+    <p class="total">${order.deliveryPayment?.status === "collected" ? "Delivery Balance (Collected)" : "Remaining Payable at Delivery"}: ₹ ${(order.deliveryPayment?.status === "collected" ? 0 : (order.deliveryPayment?.balanceAmount ?? Math.max(order.totalAmount - (order.codFeePayment.paidAmount ?? order.codCharge ?? 0), 0))).toFixed(2)}</p>
+  ` : ""}
 
   <p style="text-align:center;margin-top:40px">
     Thank you for shopping with MPACT!

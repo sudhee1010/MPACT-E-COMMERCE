@@ -26,13 +26,25 @@ export const protect = async (req, res, next) => {
     // 3️⃣ Attach user to request (exclude password)
     const user = await User.findById(decoded.id).select("-password");
 
-    if (!user) {
-      return res.status(401).json({ message: "User not found" });
+    if (!user || user.isDeleted) {
+      return res.status(401).json({ message: "Account not found or deleted" });
     }
 
-    // 🔐 IMPORTANT: Check email verification
-    if (!user.isEmailVerified) {
-      return res.status(403).json({ message: "Please verify your email first" });
+    if (user.isBanned) {
+      return res.status(403).json({ message: "Your account has been suspended" });
+    }
+
+    // Revoke old tokens after explicit logout / session invalidation
+    if (
+      decoded.tv !== undefined &&
+      Number(decoded.tv) !== Number(user.tokenVersion || 0)
+    ) {
+      return res.status(401).json({ message: "Session expired. Please log in again." });
+    }
+
+    // Allow verified WhatsApp OTP accounts OR legacy email-verified accounts
+    if (!user.isPhoneVerified && !user.isEmailVerified) {
+      return res.status(403).json({ message: "Please verify your WhatsApp number first" });
     }
 
     req.user = user;

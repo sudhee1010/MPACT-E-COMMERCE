@@ -96,7 +96,8 @@ const userSchema = new mongoose.Schema(
       type: String,
       unique: true,
       sparse: true,
-      required: true
+      required: false,
+      trim: true
     },
 
     phone: {
@@ -138,7 +139,17 @@ const userSchema = new mongoose.Schema(
 
     role: {
       type: String,
-      enum: ["customer", "admin"]
+      enum: ["customer", "admin"],
+      default: "customer"
+    },
+    authMethod: {
+      type: String,
+      enum: ["whatsapp_otp", "password", "google"],
+      default: "whatsapp_otp"
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0
     },
     
     otp: {
@@ -162,6 +173,26 @@ const userSchema = new mongoose.Schema(
     banReason: {
       type: String,
       default: ""
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false
+    },
+    deletedAt: {
+      type: Date,
+      default: null
+    },
+    deleteOtp: {
+      type: String,
+      select: false
+    },
+    deleteOtpExpiry: {
+      type: Date,
+      default: null
+    },
+    deleteOtpAttempts: {
+      type: Number,
+      default: 0
     },
     wishlist: [
       {

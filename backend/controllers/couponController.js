@@ -2,8 +2,12 @@ import Coupon from "../models/Coupon.js";
 import Order from "../models/Order.js";
 import Cart from "../models/Cart.js";
 import { calculateCouponDiscount } from "../utils/couponUtils.js";
-
-const SHIPPING_CHARGE = 40;
+import {
+  getOrCreateStoreSettings,
+  getEffectiveShippingCharge,
+  getEffectiveCodCharge,
+} from "./storeSettingsController.js";
+import { resolveShippingRate } from "../services/shiprocketService.js";
 
 /* =========================================================
    CREATE COUPON (ADMIN)
@@ -217,17 +221,26 @@ export const applyCouponOnOrder = async (req, res) => {
       return res.status(400).json({ message: "Coupon not applicable to any item in this order" });
 
     /* ── Final amounts ── */
+    const storeSettings = await getOrCreateStoreSettings();
     const TAX_RATE = 0.05;
     const taxableAmount = Math.max(subtotal - totalDiscount, 0);
     const taxAmount = Math.round(taxableAmount * TAX_RATE * 100) / 100;
-    const totalAmount = Math.round((taxableAmount + taxAmount) * 100) / 100;
+    const shippingCharge =
+      order.shippingCharge ?? getEffectiveShippingCharge(storeSettings);
+    const codCharge =
+      (order.paymentMethod || "").toLowerCase() === "cod"
+        ? getEffectiveCodCharge(storeSettings, subtotal, totalDiscount)
+        : 0;
+    const totalAmount =
+      Math.round((taxableAmount + taxAmount + shippingCharge + codCharge) * 100) / 100;
 
     /* ── Persist on order ── */
     order.subtotal = subtotal;
     order.discount = totalDiscount;
     order.taxAmount = taxAmount;
-    order.shippingCharge = order.shippingCharge || SHIPPING_CHARGE;
-    order.totalAmount = totalAmount + order.shippingCharge;
+    order.shippingCharge = shippingCharge;
+    order.codCharge = codCharge;
+    order.totalAmount = totalAmount;
     order.couponApplied = true;
     order.appliedCoupon = {
       code: coupon.code,
@@ -243,6 +256,7 @@ export const applyCouponOnOrder = async (req, res) => {
       appliedProducts,
       taxAmount,
       shippingCharge: order.shippingCharge,
+      codCharge: order.codCharge,
       totalAmount: order.totalAmount
     });
 
@@ -395,7 +409,7 @@ export const validateCouponForFuel = async (req, res) => {
 ========================================================= */
 export const validateCouponForCart = async (req, res) => {
   try {
-    const { code, items } = req.body;
+    const { code, items, pincode, selectedCourierId } = req.body;
 
     if (!code || !code.trim()) {
       return res.status(400).json({ message: "Coupon code is required" });
@@ -459,10 +473,19 @@ export const validateCouponForCart = async (req, res) => {
       return res.status(400).json({ message: "Coupon not applicable to your order" });
 
     /* ── Final amounts ── */
+    const storeSettings = await getOrCreateStoreSettings();
     const TAX_RATE = 0.05;
     const taxableAmount = Math.max(subtotal - totalDiscount, 0);
     const taxAmount = Math.round(taxableAmount * TAX_RATE * 100) / 100;
-    const shippingCharge = SHIPPING_CHARGE;
+    const rateInfo = await resolveShippingRate({
+      deliveryPincode: pincode,
+      orderItems: cartItemsForCalc,
+      cod: false,
+      declaredValue: taxableAmount + taxAmount,
+      selectedCourierId,
+      storeSettings,
+    });
+    const shippingCharge = rateInfo.shippingCharge;
     const totalAmount = Math.round((taxableAmount + taxAmount + shippingCharge) * 100) / 100;
 
     /* ── Persist coupon on cart if cart checkout ── */

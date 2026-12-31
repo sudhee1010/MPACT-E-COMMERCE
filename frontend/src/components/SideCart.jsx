@@ -60,6 +60,7 @@ export default function SideCart() {
     );
     setGuestCartItems(updated);
     localStorage.setItem("guestCart", JSON.stringify(updated));
+    window.dispatchEvent(new Event("guestCartUpdated"));
   };
 
   const guestDecreaseQty = (productId, currentQty) => {
@@ -75,6 +76,7 @@ export default function SideCart() {
     }
     setGuestCartItems(updated);
     localStorage.setItem("guestCart", JSON.stringify(updated));
+    window.dispatchEvent(new Event("guestCartUpdated"));
     if (!updated.length) setOpenSideCart(false);
   };
 
@@ -84,6 +86,7 @@ export default function SideCart() {
     );
     setGuestCartItems(updated);
     localStorage.setItem("guestCart", JSON.stringify(updated));
+    window.dispatchEvent(new Event("guestCartUpdated"));
     if (!updated.length) setOpenSideCart(false);
   };
 
@@ -172,13 +175,9 @@ export default function SideCart() {
   };
 
   const handleProceed = () => {
-    if (!user) {
-      setShowLoginModal(true);
-      return;
-    }
-
+    // Allow both guests and authenticated customers to proceed directly to checkout/cart
     setOpenSideCart(false);
-    navigate("/cart");
+    navigate("/checkout");
   };
 
   const decreaseQty = async (productId, currentQty) => {

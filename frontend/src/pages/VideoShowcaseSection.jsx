@@ -93,6 +93,7 @@ export default function VideoShowcaseSection() {
   const roundOverlayRef = useRef(null);
   const roundButtonRef = useRef(null);
   const roundWrapRef = useRef(null);
+  const heroVideoRef = useRef(null);
 
   /* ── Section 3 refs ── */
   const socialSectionRef = useRef(null);
@@ -122,6 +123,19 @@ export default function VideoShowcaseSection() {
     setIsTouchDev(detectMobile());
   }, []);
 
+  /* ── Ensure hero showcase video starts playing smoothly once ready ── */
+  useEffect(() => {
+    const vid = heroVideoRef.current;
+    if (!vid) return;
+    vid.muted = true;
+    const tryPlay = () => {
+      vid.play().catch(() => {});
+    };
+    tryPlay();
+    vid.addEventListener("canplay", tryPlay);
+    return () => vid.removeEventListener("canplay", tryPlay);
+  }, [loading]);
+
   /* ── Screen-size detection (fine-grained) ── */
   useEffect(() => {
     const detect = () => {
@@ -137,15 +151,31 @@ export default function VideoShowcaseSection() {
     return () => window.removeEventListener("resize", detect);
   }, []);
 
-  /* ── Fetch videos ── */
+  /* ── Fetch videos (YouTube Shorts + Instagram Reels auto-feed, fallback to /api/videos) ── */
   useEffect(() => {
     (async () => {
       try {
-        const res = await api.get("/api/videos");
-        setVideos(res.data || []);
-      } catch { console.error("Failed to load videos"); }
-      finally { setLoading(false); }
-    })();
+        const res = await api.get("/api/videos/social-feed", {
+          params: { limit: 7 },
+        });
+        const items = res.data?.items || [];
+        if (items.length > 0) {
+          setVideos(items);
+          return;
+        }
+      } catch {
+        // Fallback to uploaded videos endpoint if social-feed fails
+      }
+
+      try {
+        const fallback = await api.get("/api/videos");
+        setVideos(fallback.data || []);
+      } catch {
+        console.error("Failed to load videos");
+      } finally {
+        setLoading(false);
+      }
+    })().finally(() => setLoading(false));
   }, []);
 
   /* ── Hover handlers for drip button (desktop only) ── */
@@ -369,6 +399,7 @@ export default function VideoShowcaseSection() {
           border-radius: 50%;
           overflow: hidden;
           position: relative;
+          background: #000;
           will-change: width, height, scale;
           transition: box-shadow .3s;
           box-shadow: 0 0 40px rgba(0,0,0,0.45);
@@ -399,12 +430,14 @@ export default function VideoShowcaseSection() {
           height: 100%;
           position: relative;
           z-index: 1;
+          background: #000;
         }
         .s1-vid-wrap video {
           width: 100%;
           height: 100%;
           object-fit: cover;
           display: block;
+          background: #000;
         }
 
         /* Play button — now nested inside .s1-circle so it clips to the
@@ -539,12 +572,68 @@ export default function VideoShowcaseSection() {
         }
         .s3-card:active { opacity: 0.85; }
 
-        .s3-card video {
+        .s3-card video,
+        .s3-card img.s3-thumb {
           width: 100%;
           height: 100%;
           object-fit: cover;
           pointer-events: none;
           display: block;
+        }
+
+        .s3-badge {
+          position: absolute;
+          top: 10px;
+          left: 10px;
+          z-index: 4;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 9px;
+          border-radius: 999px;
+          background: rgba(0, 0, 0, 0.72);
+          backdrop-filter: blur(6px);
+          color: #fff;
+          font-family: 'Antonio', sans-serif;
+          font-size: 11px;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          pointer-events: none;
+        }
+
+        .s3-badge-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          flex-shrink: 0;
+        }
+
+        .s3-badge-dot.yt { background: #ff0033; }
+        .s3-badge-dot.ig { background: linear-gradient(135deg, #f58529, #dd2a7b, #8134af); }
+
+        .s3-play-pill {
+          position: absolute;
+          top: 50%;
+          left: 50%;
+          transform: translate(-50%, -50%);
+          width: 48px;
+          height: 48px;
+          border-radius: 50%;
+          background: rgba(0, 0, 0, 0.65);
+          border: 2px solid #ffd500;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: #ffd500;
+          font-size: 18px;
+          z-index: 3;
+          pointer-events: none;
+          transition: transform 0.2s ease, background 0.2s ease;
+        }
+
+        .s3-card:hover .s3-play-pill {
+          transform: translate(-50%, -50%) scale(1.1);
+          background: rgba(0, 0, 0, 0.85);
         }
 
         /* ── Breakpoint-specific card sizing ── */
@@ -832,13 +921,34 @@ export default function VideoShowcaseSection() {
           to   { transform: translateY(0);    opacity: 1 }
         }
 
-        .vmodal-box video {
+        .vmodal-box video,
+        .vmodal-box iframe {
           width: 100%;
           height: 100%;
           border: none;
           border-radius: 12px;
+          background: #000;
           /* Prevent fullscreen takeover on iOS */
           -webkit-playsinline: true;
+        }
+
+        .vmodal-ext-link {
+          display: inline-block;
+          margin-top: 12px;
+          padding: 8px 18px;
+          border-radius: 999px;
+          background: #ffd500;
+          color: #000;
+          font-family: 'Antonio', sans-serif;
+          font-weight: 700;
+          font-size: 13px;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
+          text-decoration: none;
+        }
+
+        .vmodal-ext-link:hover {
+          background: #ffe033;
         }
 
         .vmodal-close {
@@ -914,15 +1024,14 @@ export default function VideoShowcaseSection() {
               <div className="s1-overlay" ref={roundOverlayRef} />
               <div className="s1-vid-wrap">
                 <video
+                  ref={heroVideoRef}
                   autoPlay
                   loop
                   muted
                   playsInline
-                  poster="images/product1.png"
-                  /* Android: preload for smoother playback */
-                  preload={androidDev ? "auto" : "metadata"}
+                  preload="auto"
                 >
-                  <source src="Videos/Video2.mp4" type="video/mp4" />
+                  <source src="/Videos/Video2.mp4" type="video/mp4" />
                 </video>
               </div>
 
@@ -931,7 +1040,7 @@ export default function VideoShowcaseSection() {
                 className="s1-play-link"
                 onClick={(e) => {
                   e.preventDefault();
-                  setModal({ src: "Videos/Video2.mp4" });
+                  setModal({ src: "/Videos/Video2.mp4" });
                 }}
                 aria-label="Play full video"
               >
@@ -971,29 +1080,74 @@ export default function VideoShowcaseSection() {
               <span className="sf-bg-line right">talking</span>
             </div>
 
-            {/* API video fan cards */}
-            {dispVids.map((v, i) => (
-              <div
-                key={v._id}
-                ref={(el) => (cardRefs.current[i] = el)}
-                className="s3-card"
-                onClick={() => setModal({ src: v.videoUrl })}
-                /* Hover-to-play only on non-touch screens */
-                onMouseEnter={() => !mobile && videoRefs.current[i]?.play()}
-                onMouseLeave={() => !mobile && videoRefs.current[i]?.pause()}
-              >
-                <video
-                  ref={(el) => (videoRefs.current[i] = el)}
-                  src={v.videoUrl}
-                  muted
-                  playsInline
-                  preload="metadata"
-                  /* iOS & Android: autoplay + loop since no hover events */
-                  autoPlay={iosDevice || androidDev}
-                  loop={iosDevice || androidDev}
-                />
-              </div>
-            ))}
+            {/* Social (YouTube Shorts & Instagram Reels) + API video fan cards */}
+            {dispVids.map((v, i) => {
+              const isYouTube = v.platform === "youtube";
+              const isInstagram = v.platform === "instagram";
+              const hasDirectVideo = Boolean(v.videoUrl);
+
+              return (
+                <div
+                  key={v._id}
+                  ref={(el) => (cardRefs.current[i] = el)}
+                  className="s3-card"
+                  onClick={() =>
+                    setModal({
+                      platform: v.platform || "upload",
+                      src: v.videoUrl || "",
+                      embedUrl: v.embedUrl || "",
+                      watchUrl: v.watchUrl || "",
+                      thumbnailUrl: v.thumbnailUrl || "",
+                      title: v.title || "MPACT Video",
+                    })
+                  }
+                  /* Hover-to-play only on non-touch screens for video elements */
+                  onMouseEnter={() =>
+                    !mobile && !isYouTube && videoRefs.current[i]?.play().catch(() => {})
+                  }
+                  onMouseLeave={() =>
+                    !mobile && !isYouTube && videoRefs.current[i]?.pause()
+                  }
+                >
+                  {isYouTube && (
+                    <span className="s3-badge">
+                      <span className="s3-badge-dot yt" />
+                      YT Short
+                    </span>
+                  )}
+                  {isInstagram && (
+                    <span className="s3-badge">
+                      <span className="s3-badge-dot ig" />
+                      Reel
+                    </span>
+                  )}
+
+                  {isYouTube || !hasDirectVideo ? (
+                    <>
+                      <img
+                        src={v.thumbnailUrl}
+                        alt={v.title || "MPACT Short"}
+                        className="s3-thumb"
+                        loading="lazy"
+                      />
+                      <span className="s3-play-pill" aria-hidden="true">▶</span>
+                    </>
+                  ) : (
+                    <video
+                      ref={(el) => (videoRefs.current[i] = el)}
+                      src={v.videoUrl}
+                      poster={v.thumbnailUrl || undefined}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      /* iOS & Android: autoplay + loop since no hover events */
+                      autoPlay={iosDevice || androidDev}
+                      loop={iosDevice || androidDev}
+                    />
+                  )}
+                </div>
+              );
+            })}
 
             {/* Explore All — Lottie drip button */}
             <div className="s3-cta-wrap">
@@ -1042,17 +1196,48 @@ export default function VideoShowcaseSection() {
             >
               ×
             </button>
-            <video
-              src={modal.src}
-              controls
-              autoPlay
-              playsInline
-              /*
-                iOS: muted required for autoPlay; user can unmute via controls
-                Android: no muted needed — plays audio by default
-              */
-              muted={iosDevice}
-            />
+            {modal.platform === "youtube" && modal.embedUrl ? (
+              <iframe
+                src={modal.embedUrl}
+                title={modal.title || "YouTube Short"}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+              />
+            ) : modal.src ? (
+              <video
+                src={modal.src}
+                poster={modal.thumbnailUrl || undefined}
+                controls
+                autoPlay
+                playsInline
+                /*
+                  iOS: muted required for autoPlay; user can unmute via controls
+                  Android: no muted needed — plays audio by default
+                */
+                muted={iosDevice}
+              />
+            ) : (
+              <img
+                src={modal.thumbnailUrl}
+                alt={modal.title || "MPACT Reel"}
+                style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "12px" }}
+              />
+            )}
+
+            {modal.watchUrl && (
+              <div style={{ textAlign: "center" }}>
+                <a
+                  href={modal.watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="vmodal-ext-link"
+                >
+                  {modal.platform === "youtube"
+                    ? "Watch on YouTube"
+                    : "View on Instagram"}
+                </a>
+              </div>
+            )}
           </div>
         </div>
       )}

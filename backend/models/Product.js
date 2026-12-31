@@ -64,6 +64,22 @@ const productSchema = new mongoose.Schema(
     countInStock: {
       type: Number,
       default: 0
+    },
+
+    // 🔹 SHIPPING / SHIPROCKET METADATA
+    sku: {
+      type: String,
+      trim: true
+    },
+    weight: {
+      type: Number,
+      default: 0.5,
+      min: 0.05
+    },
+    dimensions: {
+      length: { type: Number, default: 15, min: 1 },
+      breadth: { type: Number, default: 15, min: 1 },
+      height: { type: Number, default: 10, min: 1 }
     }
 
   },

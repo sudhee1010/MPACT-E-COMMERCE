@@ -521,10 +521,11 @@ const StickyCircleSection = () => {
                     loop 
                     muted 
                     playsInline
-                    poster="https://cdn.prod.website-files.com/669a8d6498ba88c08dfd2cd2%2F66ab8740f29f169f743966e6_669a8d6498ba88c08dfd2cd2_66a787ab53235ab6968a788f_on%20site-transcode-poster-00001.jpg"
+                    preload="auto"
+                    style={{ backgroundColor: '#000' }}
                   >
                     <source 
-                      src="Videos/Video2.mp4" 
+                      src="/Videos/Video2.mp4" 
                       type="video/mp4" 
                     />
                     <source 

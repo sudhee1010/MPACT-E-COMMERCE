@@ -8,6 +8,10 @@ import {
   DELIVERED_STATUS_ERROR,
   isValidOrderStatusTransition
 } from "../utils/orderStatusTransitions.js";
+import { formatOrderNumber } from "../utils/formatOrderId.js";
+import { deductStockForDeliveredOrder } from "../utils/orderInventory.js";
+import { cancelShiprocketShipment } from "../services/shiprocketService.js";
+import { recordDeliveryCollection } from "../utils/codPaymentService.js";
 
 
 // ✅ Admin: Get all orders
@@ -66,11 +70,15 @@ export const updateOrderStatus = async (req, res) => {
     order.orderStatus = status;
     await order.save();
 
+    if (status === "cancelled" && (order.shiprocket?.shiprocketOrderId || order.shiprocket?.awbCode)) {
+      await cancelShiprocketShipment(order, { silent: true });
+    }
+
     // ✅ Send order status update email
     await sendEmail({
       to: order.user.email,
       subject: "Order Status Updated",
-      text: `Your order (${order._id}) status has been updated to "${order.orderStatus}".`
+      text: `Your order (#${formatOrderNumber(order)}) status has been updated to "${order.orderStatus}".`
     });
 
     res.json(order);
@@ -126,52 +134,12 @@ export const markOrderDelivered = async (req, res) => {
     // }
 
     /* ================= REDUCE STOCK ================= */
-    for (const item of order.orderItems) {
-
-      const product = await Product.findById(item.product).session(session);
-
-      if (!product) {
-        throw new Error("Product not found");
-      }
-
-      if (product.countInStock < item.quantity) {
-        throw new Error(`Insufficient stock for ${product.name}`);
-      }
-
-      // ✅ Reduce product stock (your original logic)
-      product.countInStock -= item.quantity;
-      await product.save({ session });
-
-      // ✅ Reduce inventory stock (NEW – synced logic)
-      const inventory = await Inventory.findOne({
-        product: item.product,
-        warehouse: "Main Warehouse"
-      }).session(session);
-
-      if (inventory) {
-        if (inventory.currentStock < item.quantity) {
-          throw new Error(`Inventory mismatch for ${product.name}`);
-        }
-
-        inventory.currentStock -= item.quantity;
-        await inventory.save({ session });
-
-        await StockMovement.create([{
-          product: item.product,
-          warehouse: inventory.warehouse,
-          type: "Out",
-          quantity: -item.quantity,
-          reason: `Order Delivered #${order._id}`
-        }], { session });
-      }
-    }
-
+    await deductStockForDeliveredOrder(order, session);
 
     /* ================= UPDATE ORDER ================= */
     order.orderStatus = "delivered";
     order.paymentStatus = "paid";
     order.deliveredAt = new Date();
-    order.isStockReduced = true;
 
     await order.save({ session });
 
@@ -275,26 +243,26 @@ export const markCODAsPaid = async (req, res) => {
       return res.status(404).json({ message: "Order not found" });
     }
 
-    // Only COD allowed
-    if (order.paymentMethod !== "COD") {
-      return res.status(400).json({ message: "Not a COD order" });
-    }
-
-    if (order.paymentStatus === "paid") {
-      return res.status(400).json({ message: "Already paid" });
-    }
-
-    order.paymentStatus = "paid";
-
-    await order.save();
-
-    res.json({
-      message: "Payment marked as paid",
-      order
+    const reference = req.body?.reference || null;
+    const result = await recordDeliveryCollection({
+      order,
+      collectedBy: "admin",
+      reference,
+      allowAlreadyCollected: false,
     });
 
+    res.json({
+      message: "Delivery balance collected and order marked as fully paid",
+      order: result.order,
+    });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    const status =
+      error.message?.includes("Not a COD") ||
+      error.message?.includes("already been collected") ||
+      error.message?.includes("upfront COD fee")
+        ? 400
+        : 500;
+    res.status(status).json({ message: error.message });
   }
 };
 

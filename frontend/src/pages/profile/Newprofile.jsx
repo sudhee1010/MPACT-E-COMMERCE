@@ -8,13 +8,18 @@ import {
   Camera,
   Eye,
   EyeOff,
-  LayoutDashboard, // Add Dashboard icon
+  LayoutDashboard,
+  MapPin,
+  Plus,
+  Trash2,
+  ShieldCheck,
 } from "lucide-react";
 import api from "../../api/axios";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import { addToCartApi } from "../../api/cartApi";
 import { useAuth } from "../../context/AuthContext.jsx";
+import { formatOrderNumber } from "../../utils/formatOrderId";
 
 export default function ProfilePage() {
   const [activeTab, setActiveTab] = useState("profile");
@@ -31,6 +36,99 @@ export default function ProfilePage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteStep, setDeleteStep] = useState("checking"); // "checking" | "blocked" | "confirm_otp" | "verify_otp"
+  const [deleteActiveOrders, setDeleteActiveOrders] = useState([]);
+  const [deleteBlockMessage, setDeleteBlockMessage] = useState("");
+  const [deleteMaskedPhone, setDeleteMaskedPhone] = useState("");
+  const [deleteOtp, setDeleteOtp] = useState("");
+  const [deleteActionLoading, setDeleteActionLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  const openDeleteAccountFlow = async () => {
+    setShowDeleteModal(true);
+    setDeleteStep("checking");
+    setDeleteActiveOrders([]);
+    setDeleteBlockMessage("");
+    setDeleteOtp("");
+    setDeleteError("");
+
+    try {
+      const { data } = await api.get("/api/auth/delete-account/eligibility");
+      if (!data.eligible) {
+        setDeleteActiveOrders(data.activeOrders || []);
+        setDeleteBlockMessage(
+          data.message ||
+            "Account deletion is unavailable until all live orders are delivered or cancelled."
+        );
+        setDeleteStep("blocked");
+      } else {
+        setDeleteMaskedPhone(data.maskedPhone || "");
+        setDeleteStep("confirm_otp");
+      }
+    } catch (err) {
+      setDeleteError(
+        err.response?.data?.message || "Unable to verify account deletion eligibility."
+      );
+      setDeleteStep("blocked");
+    }
+  };
+
+  const handleRequestDeleteOtp = async () => {
+    try {
+      setDeleteActionLoading(true);
+      setDeleteError("");
+      const { data } = await api.post("/api/auth/delete-account/request-otp");
+      setDeleteMaskedPhone(data.maskedPhone || deleteMaskedPhone);
+      setDeleteStep("verify_otp");
+      toast.success(data.message || "Verification OTP sent to WhatsApp");
+    } catch (err) {
+      const resData = err.response?.data;
+      if (err.response?.status === 409 || resData?.code === "ACTIVE_ORDERS_EXIST") {
+        setDeleteActiveOrders(resData?.activeOrders || []);
+        setDeleteBlockMessage(
+          resData?.message ||
+            "Account deletion is unavailable until all live orders are delivered or cancelled."
+        );
+        setDeleteStep("blocked");
+      } else {
+        setDeleteError(resData?.message || "Failed to send WhatsApp OTP");
+      }
+    } finally {
+      setDeleteActionLoading(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!deleteOtp.trim()) {
+      setDeleteError("Please enter the 6-digit WhatsApp OTP");
+      return;
+    }
+
+    try {
+      setDeleteActionLoading(true);
+      setDeleteError("");
+      await api.post("/api/auth/delete-account/confirm", { otp: deleteOtp.trim() });
+      toast.success("Account deleted successfully");
+      setShowDeleteModal(false);
+      localStorage.removeItem("authToken");
+      sessionStorage.removeItem("authToken");
+      window.location.href = "/signup";
+    } catch (err) {
+      const resData = err.response?.data;
+      if (err.response?.status === 409 || resData?.code === "ACTIVE_ORDERS_EXIST") {
+        setDeleteActiveOrders(resData?.activeOrders || []);
+        setDeleteBlockMessage(
+          resData?.message ||
+            "Account deletion is unavailable until all live orders are delivered or cancelled."
+        );
+        setDeleteStep("blocked");
+      } else {
+        setDeleteError(resData?.message || "Failed to delete account");
+      }
+    } finally {
+      setDeleteActionLoading(false);
+    }
+  };
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -38,12 +136,151 @@ export default function ProfilePage() {
   const fileInputRef = useRef(null);
   const [previewImage, setPreviewImage] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [downloadingInvoiceId, setDownloadingInvoiceId] = useState(null);
+
+  const canDownloadOrderInvoice = (order) =>
+    order?.paymentStatus === "paid" ||
+    (order?.orderStatus !== "cancelled" &&
+      order?.orderStatus !== "initiated" &&
+      order?.paymentStatus !== "failed" &&
+      order?.paymentStatus !== "cancelled");
+
+  const handleDownloadInvoice = async (order) => {
+    if (downloadingInvoiceId === order._id) return;
+    setDownloadingInvoiceId(order._id);
+    try {
+      const response = await api.get(`/api/invoice/${order._id}`, {
+        responseType: "blob",
+      });
+      const blob = new Blob([response.data], { type: "application/pdf" });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `INV-${formatOrderNumber(order)}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Invoice downloaded successfully");
+    } catch (error) {
+      toast.error("Failed to download invoice");
+    } finally {
+      setDownloadingInvoiceId(null);
+    }
+  };
 
   const [formData, setFormData] = useState({
     name: "",
+    email: "",
     phone: "",
     address: "",
   });
+
+  // Saved addresses management
+  const [savedAddresses, setSavedAddresses] = useState([]);
+  const [addressesLoading, setAddressesLoading] = useState(false);
+  const [showAddrForm, setShowAddrForm] = useState(false);
+  const [editingAddrId, setEditingAddrId] = useState(null);
+  const [addrSaving, setAddrSaving] = useState(false);
+  const [addrForm, setAddrForm] = useState({
+    addressType: "Home",
+    fullName: "",
+    phoneNumber: "",
+    email: "",
+    addressLine1: "",
+    addressLine2: "",
+    landmark: "",
+    city: "",
+    state: "",
+    pincode: "",
+    country: "India",
+    isDefault: false,
+  });
+
+  // Verified WhatsApp mobile number change modal (requires OTP to new number)
+  const [showPhoneChangeModal, setShowPhoneChangeModal] = useState(false);
+  const [phoneChangeStep, setPhoneChangeStep] = useState("input"); // "input" | "otp"
+  const [newPhoneNumber, setNewPhoneNumber] = useState("");
+  const [phoneChangeOtp, setPhoneChangeOtp] = useState("");
+  const [phoneChangeLoading, setPhoneChangeLoading] = useState(false);
+  const [phoneChangeError, setPhoneChangeError] = useState("");
+
+  const fetchSavedAddresses = async () => {
+    try {
+      setAddressesLoading(true);
+      const { data } = await api.get("/api/address");
+      setSavedAddresses(Array.isArray(data?.addresses) ? data.addresses : []);
+    } catch {
+      toast.error("Failed to load saved addresses");
+    } finally {
+      setAddressesLoading(false);
+    }
+  };
+
+  const handleSaveAddressForm = async (e) => {
+    e.preventDefault();
+    try {
+      setAddrSaving(true);
+      const res = editingAddrId
+        ? await api.put(`/api/address/${editingAddrId}`, addrForm)
+        : await api.post("/api/address", addrForm);
+      setSavedAddresses(res.data?.addresses || []);
+      setShowAddrForm(false);
+      setEditingAddrId(null);
+      toast.success(editingAddrId ? "Address updated" : "Address added");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to save address");
+    } finally {
+      setAddrSaving(false);
+    }
+  };
+
+  const handleRequestPhoneChangeOtp = async () => {
+    if (newPhoneNumber.length !== 10) {
+      setPhoneChangeError("Enter a valid 10-digit WhatsApp number");
+      return;
+    }
+    try {
+      setPhoneChangeLoading(true);
+      setPhoneChangeError("");
+      await api.post("/api/auth/phone-change/request-otp", {
+        newPhone: newPhoneNumber,
+      });
+      setPhoneChangeStep("otp");
+      setPhoneChangeOtp("");
+      toast.success("OTP sent to your new WhatsApp number");
+    } catch (err) {
+      setPhoneChangeError(err.response?.data?.message || "Failed to send OTP");
+    } finally {
+      setPhoneChangeLoading(false);
+    }
+  };
+
+  const handleVerifyPhoneChangeOtp = async () => {
+    if (!/^\d{6}$/.test(phoneChangeOtp)) {
+      setPhoneChangeError("Enter the 6-digit OTP sent to your new WhatsApp number");
+      return;
+    }
+    try {
+      setPhoneChangeLoading(true);
+      setPhoneChangeError("");
+      const { data } = await api.post("/api/auth/phone-change/verify-otp", {
+        newPhone: newPhoneNumber,
+        otp: phoneChangeOtp,
+      });
+      setUser(data.user);
+      setFormData((prev) => ({ ...prev, phone: data.user.phone || "" }));
+      setShowPhoneChangeModal(false);
+      setPhoneChangeStep("input");
+      setNewPhoneNumber("");
+      setPhoneChangeOtp("");
+      toast.success("Verified WhatsApp mobile number updated!");
+    } catch (err) {
+      setPhoneChangeError(err.response?.data?.message || "Invalid or expired OTP");
+    } finally {
+      setPhoneChangeLoading(false);
+    }
+  };
 
   // Debounce for smoother transitions
   const [isMobile, setIsMobile] = useState(false);
@@ -68,6 +305,7 @@ export default function ProfilePage() {
         setUser(res.data);
         setFormData({
           name: res.data.name || "",
+          email: res.data.email || "",
           phone: res.data.phone || "",
           address: res.data.address || "",
         });
@@ -1274,12 +1512,17 @@ export default function ProfilePage() {
                     try {
                       const res = await api.put(
                         "/api/auth/update-profile",
-                        formData,
+                        {
+                          name: formData.name,
+                          email: formData.email,
+                          address: formData.address,
+                        },
                       );
                       toast.success("Profile updated successfully");
                       setUser(res.data.user);
                       setFormData({
                         name: res.data.user.name || "",
+                        email: res.data.user.email || "",
                         phone: res.data.user.phone || "",
                         address: res.data.user.address || "",
                       });
@@ -1334,6 +1577,17 @@ export default function ProfilePage() {
 
             <button
               onClick={() => {
+                setActiveTab("addresses");
+                fetchSavedAddresses();
+              }}
+              className={`tab-btn ${activeTab === "addresses" ? "active" : "inactive"}`}
+            >
+              <MapPin size={20} />
+              Addresses
+            </button>
+
+            <button
+              onClick={() => {
                 setActiveTab("wishlist");
                 fetchWishlist();
               }}
@@ -1373,22 +1627,45 @@ export default function ProfilePage() {
                   <label className="form-label">Email Address</label>
                   <input
                     type="email"
-                    value={user.email}
-                    placeholder="Enter your Email"
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="Enter your email (optional)"
                     className={`form-input ${!isEditing ? "dim" : ""}`}
-                    disabled
+                    disabled={!isEditing}
                   />
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Phone Number</label>
+                  <label className="form-label" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span>Verified WhatsApp Number</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhoneChangeStep("input");
+                        setNewPhoneNumber("");
+                        setPhoneChangeOtp("");
+                        setPhoneChangeError("");
+                        setShowPhoneChangeModal(true);
+                      }}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "#facc15",
+                        fontSize: "0.8rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                      }}
+                    >
+                      Change via OTP
+                    </button>
+                  </label>
                   <input
                     type="tel"
                     value={formData.phone || ""}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder=""
-                    className={`form-input ${!isEditing ? "dim" : ""}`}
-                    disabled={!isEditing}
+                    className="form-input dim"
+                    disabled
                   />
                 </div>
 
@@ -1448,6 +1725,9 @@ export default function ProfilePage() {
                         </div>
 
                         <div className="order-details">
+                          <p style={{ color: "#facc15", fontWeight: 600, fontSize: "14px", marginBottom: "4px" }}>
+                            Order #{formatOrderNumber(order)}
+                          </p>
                           <p className="order-date">
                             Ordered on {new Date(order.createdAt).toLocaleDateString()}
                           </p>
@@ -1471,6 +1751,17 @@ export default function ProfilePage() {
                           View Details
                         </button>
 
+                        {canDownloadOrderInvoice(order) && (
+                          <button
+                            className="view-details-btn"
+                            style={{ backgroundColor: "#22c55e", color: "#fff", borderColor: "#22c55e" }}
+                            onClick={() => handleDownloadInvoice(order)}
+                            disabled={downloadingInvoiceId === order._id}
+                          >
+                            {downloadingInvoiceId === order._id ? "Generating..." : "Download Invoice"}
+                          </button>
+                        )}
+
                         {order.paymentStatus === "pending" && order.isVisible && (
                           <button className="view-details-btn" onClick={() => navigate(`/orders/${order._id}`)}>
                             Retry Payment
@@ -1478,6 +1769,284 @@ export default function ProfilePage() {
                         )}
 
                         <p className="order-price">₹{order.totalAmount}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Saved Addresses */}
+          {activeTab === "addresses" && (
+            <div className="form-section">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "1rem", marginBottom: "1.5rem" }}>
+                <h2 className="form-title" style={{ marginBottom: 0 }}>Saved Delivery Addresses</h2>
+                <button
+                  type="button"
+                  className="update-password-btn"
+                  style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}
+                  onClick={() => {
+                    setEditingAddrId(null);
+                    setAddrForm({
+                      addressType: "Home",
+                      fullName: user.name || "",
+                      phoneNumber: String(user.phone || "").replace(/^91/, "").slice(-10),
+                      email: user.email || "",
+                      addressLine1: "",
+                      addressLine2: "",
+                      landmark: "",
+                      city: "",
+                      state: "",
+                      pincode: "",
+                      country: "India",
+                      isDefault: savedAddresses.length === 0,
+                    });
+                    setShowAddrForm(true);
+                  }}
+                >
+                  <Plus size={16} /> Add New Address
+                </button>
+              </div>
+
+              {showAddrForm && (
+                <form
+                  onSubmit={handleSaveAddressForm}
+                  style={{
+                    background: "#2d2d2d",
+                    border: "1.5px solid #facc15",
+                    borderRadius: "0.75rem",
+                    padding: "1.25rem",
+                    marginBottom: "1.5rem",
+                  }}
+                >
+                  <h3 style={{ color: "#facc15", marginBottom: "1rem", fontSize: "1rem" }}>
+                    {editingAddrId ? "Edit Address" : "New Delivery Address"}
+                  </h3>
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label className="form-label">Address Label</label>
+                      <select
+                        className="form-input"
+                        value={addrForm.addressType}
+                        onChange={(e) => setAddrForm({ ...addrForm, addressType: e.target.value })}
+                      >
+                        <option value="Home">Home</option>
+                        <option value="Work">Work</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Full Name *</label>
+                      <input
+                        className="form-input"
+                        required
+                        value={addrForm.fullName}
+                        onChange={(e) => setAddrForm({ ...addrForm, fullName: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Phone Number *</label>
+                      <input
+                        className="form-input"
+                        required
+                        maxLength={10}
+                        value={addrForm.phoneNumber}
+                        onChange={(e) =>
+                          setAddrForm({
+                            ...addrForm,
+                            phoneNumber: e.target.value.replace(/\D/g, "").slice(0, 10),
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Address Line 1 *</label>
+                      <input
+                        className="form-input"
+                        required
+                        value={addrForm.addressLine1}
+                        onChange={(e) => setAddrForm({ ...addrForm, addressLine1: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Address Line 2</label>
+                      <input
+                        className="form-input"
+                        value={addrForm.addressLine2}
+                        onChange={(e) => setAddrForm({ ...addrForm, addressLine2: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Landmark</label>
+                      <input
+                        className="form-input"
+                        value={addrForm.landmark}
+                        onChange={(e) => setAddrForm({ ...addrForm, landmark: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">City *</label>
+                      <input
+                        className="form-input"
+                        required
+                        value={addrForm.city}
+                        onChange={(e) => setAddrForm({ ...addrForm, city: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">State *</label>
+                      <input
+                        className="form-input"
+                        required
+                        value={addrForm.state}
+                        onChange={(e) => setAddrForm({ ...addrForm, state: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">PIN Code *</label>
+                      <input
+                        className="form-input"
+                        required
+                        maxLength={6}
+                        value={addrForm.pincode}
+                        onChange={(e) =>
+                          setAddrForm({
+                            ...addrForm,
+                            pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Country</label>
+                      <input
+                        className="form-input"
+                        value={addrForm.country}
+                        onChange={(e) => setAddrForm({ ...addrForm, country: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", margin: "1rem 0", color: "#e5e7eb", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={addrForm.isDefault}
+                      onChange={(e) => setAddrForm({ ...addrForm, isDefault: e.target.checked })}
+                    />
+                    <span>Set as default delivery address</span>
+                  </label>
+                  <div style={{ display: "flex", gap: "0.75rem" }}>
+                    <button type="submit" className="update-password-btn" disabled={addrSaving}>
+                      {addrSaving ? "Saving..." : "Save Address"}
+                    </button>
+                    <button
+                      type="button"
+                      className="delete-account-btn"
+                      onClick={() => {
+                        setShowAddrForm(false);
+                        setEditingAddrId(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {addressesLoading ? (
+                <p className="empty-state">Loading saved addresses...</p>
+              ) : savedAddresses.length === 0 ? (
+                <p className="empty-state">No saved delivery addresses yet.</p>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(270px, 1fr))", gap: "1rem" }}>
+                  {savedAddresses.map((addr) => (
+                    <div
+                      key={addr._id}
+                      style={{
+                        background: "#2d2d2d",
+                        border: addr.isDefault ? "2px solid #facc15" : "1px solid #52525b",
+                        borderRadius: "0.75rem",
+                        padding: "1rem",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.5rem" }}>
+                        <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#facc15" }}>
+                          {addr.addressType || "Home"}
+                        </span>
+                        {addr.isDefault && (
+                          <span style={{ fontSize: "0.72rem", color: "#4ade80", fontWeight: 700 }}>
+                            DEFAULT
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontWeight: 700, marginBottom: "0.25rem" }}>{addr.fullName}</div>
+                      <div style={{ fontSize: "0.85rem", color: "#d1d5db", lineHeight: 1.45 }}>
+                        {addr.addressLine1}
+                        {addr.addressLine2 ? `, ${addr.addressLine2}` : ""}
+                        {addr.landmark ? ` (Near ${addr.landmark})` : ""}
+                        <br />
+                        {addr.city}, {addr.state} - {addr.pincode}, {addr.country || "India"}
+                      </div>
+                      <div style={{ fontSize: "0.82rem", color: "#facc15", marginTop: "0.4rem" }}>
+                        📞 {addr.phoneNumber}
+                      </div>
+                      <div style={{ display: "flex", gap: "0.75rem", marginTop: "0.75rem", paddingTop: "0.5rem", borderTop: "1px solid #444" }}>
+                        <button
+                          type="button"
+                          style={{ background: "none", border: "none", color: "#facc15", cursor: "pointer", fontSize: "0.8rem", fontWeight: 600 }}
+                          onClick={() => {
+                            setEditingAddrId(addr._id);
+                            setAddrForm({
+                              addressType: addr.addressType || "Home",
+                              fullName: addr.fullName || "",
+                              phoneNumber: String(addr.phoneNumber || "").slice(-10),
+                              email: addr.email || "",
+                              addressLine1: addr.addressLine1 || "",
+                              addressLine2: addr.addressLine2 || "",
+                              landmark: addr.landmark || "",
+                              city: addr.city || "",
+                              state: addr.state || "",
+                              pincode: addr.pincode || "",
+                              country: addr.country || "India",
+                              isDefault: Boolean(addr.isDefault),
+                            });
+                            setShowAddrForm(true);
+                          }}
+                        >
+                          Edit
+                        </button>
+                        {!addr.isDefault && (
+                          <button
+                            type="button"
+                            style={{ background: "none", border: "none", color: "#4ade80", cursor: "pointer", fontSize: "0.8rem", fontWeight: 600 }}
+                            onClick={async () => {
+                              try {
+                                const { data } = await api.patch(`/api/address/${addr._id}/default`);
+                                setSavedAddresses(data.addresses || []);
+                                toast.success("Default address updated");
+                              } catch {
+                                toast.error("Failed to set default address");
+                              }
+                            }}
+                          >
+                            Set Default
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          style={{ background: "none", border: "none", color: "#f87171", cursor: "pointer", fontSize: "0.8rem", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "0.2rem" }}
+                          onClick={async () => {
+                            try {
+                              const { data } = await api.delete(`/api/address/${addr._id}`);
+                              setSavedAddresses(data.addresses || []);
+                              toast.success("Address deleted");
+                            } catch {
+                              toast.error("Failed to delete address");
+                            }
+                          }}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -1564,30 +2133,54 @@ export default function ProfilePage() {
 
               <div className="settings-container">
                 <div className="settings-card">
-                  <h3 className="settings-section-title">Change Password</h3>
+                  <h3 className="settings-section-title" style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <ShieldCheck size={18} color="#facc15" />
+                    Verified WhatsApp Mobile Number
+                  </h3>
                   <p className="settings-description">
-                    Update your password to keep your account secure
+                    Your account uses passwordless WhatsApp OTP authentication ({user.phone}). Changing your mobile number requires verifying the new number via WhatsApp OTP.
                   </p>
                   <button
                     className="update-password-btn"
                     onClick={() => {
-                      setCurrentPassword("");
-                      setNewPassword("");
-                      setShowCurrentPassword(false);
-                      setShowNewPassword(false);
-                      setShowPasswordModal(true);
+                      setPhoneChangeStep("input");
+                      setNewPhoneNumber("");
+                      setPhoneChangeOtp("");
+                      setPhoneChangeError("");
+                      setShowPhoneChangeModal(true);
                     }}
                   >
-                    Update Password
+                    Change Mobile Number
                   </button>
                 </div>
+
+                {isAdmin && (
+                  <div className="settings-card">
+                    <h3 className="settings-section-title">Change Admin Password</h3>
+                    <p className="settings-description">
+                      Update your administrator password
+                    </p>
+                    <button
+                      className="update-password-btn"
+                      onClick={() => {
+                        setCurrentPassword("");
+                        setNewPassword("");
+                        setShowCurrentPassword(false);
+                        setShowNewPassword(false);
+                        setShowPasswordModal(true);
+                      }}
+                    >
+                      Update Password
+                    </button>
+                  </div>
+                )}
 
                 <div className="settings-card-danger">
                   <h3 className="settings-section-title-danger">Delete Account</h3>
                   <p className="settings-description">
-                    Permanently delete your account and all associated data
+                    Permanently delete your account via WhatsApp OTP verification. Unavailable while you have active orders.
                   </p>
-                  <button className="delete-account-btn" onClick={() => setShowDeleteModal(true)}>
+                  <button className="delete-account-btn" onClick={openDeleteAccountFlow}>
                     Delete Account
                   </button>
                 </div>
@@ -1605,6 +2198,96 @@ export default function ProfilePage() {
           )}
         </main>
       </div>
+
+      {/* Change Verified Mobile Number Modal (WhatsApp OTP) */}
+      {showPhoneChangeModal && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ maxWidth: "440px" }}>
+            <h3 className="modal-title">Change Verified WhatsApp Number</h3>
+            {phoneChangeStep === "input" ? (
+              <>
+                <p className="modal-text">
+                  Enter your new 10-digit WhatsApp mobile number. We will send an OTP to verify ownership before updating your account.
+                </p>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="New 10-digit WhatsApp number"
+                  value={newPhoneNumber}
+                  onChange={(e) => {
+                    setNewPhoneNumber(e.target.value.replace(/\D/g, "").slice(0, 10));
+                    setPhoneChangeError("");
+                  }}
+                  className="form-input"
+                  style={{ marginBottom: "0.75rem" }}
+                />
+                {phoneChangeError && (
+                  <p style={{ color: "#f87171", fontSize: "0.85rem", marginBottom: "1rem" }}>
+                    {phoneChangeError}
+                  </p>
+                )}
+                <div className="modal-buttons">
+                  <button
+                    className="delete-account-btn"
+                    onClick={() => setShowPhoneChangeModal(false)}
+                    disabled={phoneChangeLoading}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="update-password-btn"
+                    onClick={handleRequestPhoneChangeOtp}
+                    disabled={phoneChangeLoading || newPhoneNumber.length !== 10}
+                  >
+                    {phoneChangeLoading ? "Sending..." : "Send WhatsApp OTP"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="modal-text">
+                  Enter the 6-digit OTP sent on WhatsApp to <b>+91 {newPhoneNumber}</b>.
+                </p>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="6-digit OTP"
+                  value={phoneChangeOtp}
+                  onChange={(e) => {
+                    setPhoneChangeOtp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                    setPhoneChangeError("");
+                  }}
+                  className="form-input"
+                  style={{ marginBottom: "0.75rem", textAlign: "center", letterSpacing: "4px", fontSize: "1.1rem" }}
+                />
+                {phoneChangeError && (
+                  <p style={{ color: "#f87171", fontSize: "0.85rem", marginBottom: "1rem" }}>
+                    {phoneChangeError}
+                  </p>
+                )}
+                <div className="modal-buttons">
+                  <button
+                    className="delete-account-btn"
+                    onClick={() => setPhoneChangeStep("input")}
+                    disabled={phoneChangeLoading}
+                  >
+                    Back
+                  </button>
+                  <button
+                    className="update-password-btn"
+                    onClick={handleVerifyPhoneChangeOtp}
+                    disabled={phoneChangeLoading || phoneChangeOtp.length !== 6}
+                  >
+                    {phoneChangeLoading ? "Verifying..." : "Verify & Update"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Password Modal */}
       {showPasswordModal && (
@@ -1717,35 +2400,170 @@ export default function ProfilePage() {
         </div>
       )}
 
-      {/* Delete Account Modal */}
+      {/* Delete Account Modal (Strict Active-Order Block + Happilee WhatsApp OTP) */}
       {showDeleteModal && (
         <div className="modal-overlay">
-          <div className="modal-content modal-danger">
+          <div className="modal-content modal-danger" style={{ maxWidth: "460px" }}>
             <h3 className="modal-title">Delete Account</h3>
-            <p className="modal-text">
-              Are you sure you want to permanently delete your account? This action <b>cannot be undone</b>.
-            </p>
 
-            <div className="modal-buttons">
-              <button className="update-password-btn" onClick={() => setShowDeleteModal(false)}>
-                Cancel
-              </button>
+            {deleteStep === "checking" && (
+              <p className="modal-text">Checking active orders on your account...</p>
+            )}
 
-              <button
-                className="delete-account-btn"
-                onClick={async () => {
-                  try {
-                    await api.delete("/api/auth/delete-me");
-                    toast.success("Account deleted successfully");
-                    navigate("/signup");
-                  } catch {
-                    toast.error("Failed to delete account");
-                  }
-                }}
-              >
-                Yes, Delete
-              </button>
-            </div>
+            {deleteStep === "blocked" && (
+              <>
+                <p className="modal-text" style={{ color: "#fca5a5" }}>
+                  {deleteBlockMessage ||
+                    deleteError ||
+                    "Account deletion is unavailable until all live orders are delivered or cancelled."}
+                </p>
+
+                {deleteActiveOrders.length > 0 && (
+                  <div
+                    style={{
+                      background: "rgba(239, 68, 68, 0.12)",
+                      border: "1px solid rgba(239, 68, 68, 0.4)",
+                      borderRadius: "8px",
+                      padding: "12px",
+                      marginBottom: "1.25rem",
+                      textAlign: "left",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: "#facc15", marginBottom: "6px" }}>
+                      Active Orders ({deleteActiveOrders.length})
+                    </div>
+                    {deleteActiveOrders.map((ord) => (
+                      <div
+                        key={ord._id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          padding: "4px 0",
+                          borderBottom: "1px solid rgba(255,255,255,0.08)",
+                          color: "#e5e7eb",
+                        }}
+                      >
+                        <span>Order #{ord.orderNumber}</span>
+                        <span style={{ textTransform: "uppercase", color: "#facc15" }}>
+                          {ord.orderStatus}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="modal-buttons">
+                  <button
+                    className="update-password-btn"
+                    onClick={() => setShowDeleteModal(false)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </>
+            )}
+
+            {deleteStep === "confirm_otp" && (
+              <>
+                <p className="modal-text">
+                  Are you sure you want to permanently delete your account? This action{" "}
+                  <b>cannot be undone</b>. Required historical order, invoice, and payment records
+                  will be retained per compliance policy.
+                </p>
+                {deleteMaskedPhone && (
+                  <p style={{ fontSize: "0.85rem", color: "#d1d5db", marginBottom: "1rem" }}>
+                    We will send a verification OTP to your registered WhatsApp number (
+                    <b>{deleteMaskedPhone}</b>).
+                  </p>
+                )}
+                {deleteError && (
+                  <p style={{ color: "#f87171", fontSize: "0.85rem", marginBottom: "1rem" }}>
+                    {deleteError}
+                  </p>
+                )}
+                <div className="modal-buttons">
+                  <button
+                    className="update-password-btn"
+                    onClick={() => setShowDeleteModal(false)}
+                    disabled={deleteActionLoading}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="delete-account-btn"
+                    onClick={handleRequestDeleteOtp}
+                    disabled={deleteActionLoading}
+                  >
+                    {deleteActionLoading ? "Sending OTP..." : "Send WhatsApp OTP"}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {deleteStep === "verify_otp" && (
+              <>
+                <p className="modal-text" style={{ marginBottom: "1rem" }}>
+                  Enter the 6-digit OTP sent to your WhatsApp ({deleteMaskedPhone || "registered number"})
+                  to permanently delete your account.
+                </p>
+
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="Enter 6-digit WhatsApp OTP"
+                  value={deleteOtp}
+                  onChange={(e) => {
+                    setDeleteOtp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                    setDeleteError("");
+                  }}
+                  className="form-input"
+                  style={{ marginBottom: "0.75rem", textAlign: "center", letterSpacing: "4px", fontSize: "1.1rem" }}
+                />
+
+                {deleteError && (
+                  <p style={{ color: "#f87171", fontSize: "0.85rem", marginBottom: "1rem" }}>
+                    {deleteError}
+                  </p>
+                )}
+
+                <div style={{ textAlign: "right", marginBottom: "1.25rem" }}>
+                  <button
+                    type="button"
+                    onClick={handleRequestDeleteOtp}
+                    disabled={deleteActionLoading}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "#facc15",
+                      cursor: "pointer",
+                      fontSize: "0.85rem",
+                      textDecoration: "underline",
+                    }}
+                  >
+                    Resend OTP
+                  </button>
+                </div>
+
+                <div className="modal-buttons">
+                  <button
+                    className="update-password-btn"
+                    onClick={() => setShowDeleteModal(false)}
+                    disabled={deleteActionLoading}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="delete-account-btn"
+                    onClick={handleConfirmDeleteAccount}
+                    disabled={deleteActionLoading || deleteOtp.length < 6}
+                  >
+                    {deleteActionLoading ? "Deleting..." : "Verify & Delete"}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

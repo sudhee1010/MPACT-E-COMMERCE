@@ -37,3 +37,6 @@ export const removeCartItemApi = (productId) =>
 
 export const clearCartCouponApi = () =>
   api.post("/api/coupons/clear-cart");
+
+export const mergeGuestCartApi = (items) =>
+  api.post("/api/cart/merge", { items });

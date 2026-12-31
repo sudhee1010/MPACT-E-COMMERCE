@@ -4,7 +4,8 @@ import Footer from "../components/Footer";
 import { useParams } from "react-router-dom";
 import api from "../services/api.js";
 import toast from "react-hot-toast";
-import { CheckCircle, XCircle, AlertCircle } from "lucide-react";
+import { CheckCircle, XCircle, AlertCircle, Truck, MapPin } from "lucide-react";
+import { checkPincodeServiceability } from "../api/shiprocketApi";
 import { addToCartApi } from "../api/cartApi";
 import { useCart } from "../context/CartContext";
 import { useAuth } from "../context/AuthContext";
@@ -43,6 +44,37 @@ const ProductPage = () => {
   });
 
   const [activeImage, setActiveImage] = useState("");
+  const [pincode, setPincode] = useState("");
+  const [pincodeLoading, setPincodeLoading] = useState(false);
+  const [pincodeResult, setPincodeResult] = useState(null);
+  const [pincodeError, setPincodeError] = useState("");
+
+  const handleCheckPincode = async () => {
+    const clean = pincode.trim();
+    if (!/^\d{6}$/.test(clean)) {
+      setPincodeError("Please enter a valid 6-digit pincode");
+      setPincodeResult(null);
+      return;
+    }
+
+    try {
+      setPincodeLoading(true);
+      setPincodeError("");
+      const { data } = await checkPincodeServiceability({
+        pincode: clean,
+        productId: product?._id,
+        qty,
+      });
+      setPincodeResult(data);
+    } catch (err) {
+      setPincodeResult(null);
+      setPincodeError(
+        err.response?.data?.message || "Could not check delivery for this pincode"
+      );
+    } finally {
+      setPincodeLoading(false);
+    }
+  };
 
   useEffect(() => {
     const fetchProduct = async () => {
@@ -117,11 +149,7 @@ const ProductPage = () => {
   const handleBuyNow = () => {
     if (loading) return;
 
-    if (!user || !user._id) {
-    navigate("/login");
-    return;
-    }
-
+    // Allow both guest and authenticated customers to go directly to checkout
     navigate("/checkout", {
       state: {
         directBuy: true,
@@ -1334,6 +1362,149 @@ const ProductPage = () => {
     </button>
   )}
 </div>
+
+              {/* Shiprocket Delivery & Pincode Serviceability Check */}
+              <div
+                style={{
+                  marginTop: 24,
+                  padding: "16px 18px",
+                  background: "#242424",
+                  border: "1px solid rgba(255, 230, 0, 0.35)",
+                  borderRadius: 12,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    marginBottom: 10,
+                    color: "#ffe600",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    letterSpacing: "0.5px",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  <Truck size={16} />
+                  <span>Check Delivery Availability</span>
+                </div>
+
+                <div style={{ display: "flex", gap: 10 }}>
+                  <div style={{ position: "relative", flex: 1 }}>
+                    <MapPin
+                      size={15}
+                      style={{
+                        position: "absolute",
+                        left: 12,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        color: "#9ca3af",
+                      }}
+                    />
+                    <input
+                      type="text"
+                      maxLength={6}
+                      placeholder="Enter 6-digit pincode"
+                      value={pincode}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/\D/g, "").slice(0, 6);
+                        setPincode(val);
+                        setPincodeError("");
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleCheckPincode();
+                        }
+                      }}
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px 10px 34px",
+                        borderRadius: 8,
+                        border: "1px solid #444",
+                        background: "#161616",
+                        color: "#fff",
+                        fontSize: 14,
+                        outline: "none",
+                        boxSizing: "border-box",
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCheckPincode}
+                    disabled={pincodeLoading}
+                    style={{
+                      padding: "0 18px",
+                      borderRadius: 8,
+                      border: "none",
+                      background: "#ffe600",
+                      color: "#000",
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: pincodeLoading ? "not-allowed" : "pointer",
+                      opacity: pincodeLoading ? 0.7 : 1,
+                    }}
+                  >
+                    {pincodeLoading ? "Checking..." : "Check"}
+                  </button>
+                </div>
+
+                {pincodeError && (
+                  <p style={{ color: "#f87171", fontSize: 12, marginTop: 8, marginBottom: 0 }}>
+                    {pincodeError}
+                  </p>
+                )}
+
+                {pincodeResult && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      background: pincodeResult.serviceable
+                        ? "rgba(34, 197, 94, 0.1)"
+                        : "rgba(239, 68, 68, 0.1)",
+                      border: `1px solid ${
+                        pincodeResult.serviceable
+                          ? "rgba(34, 197, 94, 0.35)"
+                          : "rgba(239, 68, 68, 0.35)"
+                      }`,
+                      fontSize: 13,
+                    }}
+                  >
+                    {pincodeResult.serviceable ? (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        <div style={{ color: "#4ade80", fontWeight: 600 }}>
+                          ✓ Delivery available to {pincodeResult.deliveryPincode}
+                        </div>
+                        {pincodeResult.estimatedDeliveryDate && (
+                          <div style={{ color: "#e5e7eb" }}>
+                            Estimated delivery:{" "}
+                            <strong style={{ color: "#ffe600" }}>
+                              {pincodeResult.estimatedDeliveryDate}
+                            </strong>
+                          </div>
+                        )}
+                        <div style={{ color: "#d1d5db", fontSize: 12 }}>
+                          Shipping:{" "}
+                          {Number(pincodeResult.shippingCharge) > 0
+                            ? `₹${Number(pincodeResult.shippingCharge).toFixed(2)}`
+                            : "FREE"}
+                          {" · "}
+                          {pincodeResult.codAvailable ? "COD Available" : "Prepaid Only"}
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ color: "#f87171", fontWeight: 600 }}>
+                        ✕ Sorry, delivery is currently not serviceable at{" "}
+                        {pincodeResult.deliveryPincode}.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
