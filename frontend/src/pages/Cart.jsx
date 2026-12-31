@@ -7,6 +7,7 @@ import {
 } from "../api/cartApi";
 import { useCart } from "../context/CartContext";
 import { useAuth } from "../context/AuthContext";
+import { useCartShippingEstimate } from "../hooks/useCartShippingEstimate";
 
 export default function Cart() {
   const { user } = useAuth();
@@ -44,6 +45,19 @@ export default function Cart() {
   const finalAmount = totalPrice + taxAmount;
 
   const isCartEmpty = cartItems.length === 0;
+
+  const shippingEstimate = useCartShippingEstimate({
+    user,
+    cartItems,
+    enabled: !isCartEmpty,
+  });
+
+  const hasCalculatedShipping =
+    shippingEstimate.status === "calculated" &&
+    typeof shippingEstimate.shippingCharge === "number";
+  const calculatedShippingCharge = hasCalculatedShipping
+    ? shippingEstimate.shippingCharge
+    : 0;
 
   // 🔥 LOAD CART WHEN PAGE OPENS
   useEffect(() => {
@@ -343,16 +357,43 @@ export default function Cart() {
             </div>
 
             <div className="row">
-              <span>Shipping charge</span>
-              <span>{isCartEmpty ? "₹0" : "₹40"}</span>
+              <span>
+                Shipping charge
+                {hasCalculatedShipping && shippingEstimate.pincode
+                  ? ` (${shippingEstimate.pincode})`
+                  : ""}
+              </span>
+              {isCartEmpty ? (
+                <span>₹0</span>
+              ) : shippingEstimate.status === "loading" ? (
+                <span style={{ color: "#9ca3af", fontSize: "13px" }}>Calculating...</span>
+              ) : hasCalculatedShipping ? (
+                calculatedShippingCharge > 0 ? (
+                  <span>₹{calculatedShippingCharge.toFixed(2)}</span>
+                ) : (
+                  <span className="green">FREE</span>
+                )
+              ) : (
+                <span style={{ color: "#ffeb00", fontSize: "13px", fontWeight: 600 }}>
+                  Shipping charges apply
+                </span>
+              )}
             </div>
 
             <hr />
 
             <div className="row green">
-              <span>Total Amount</span>
-              <span>₹{(isCartEmpty ? 0 : (finalAmount || 0) + 40).toFixed(2)}</span>
+              <span>{hasCalculatedShipping || isCartEmpty ? "Total Amount" : "Subtotal + Tax"}</span>
+              <span>
+                ₹{(isCartEmpty ? 0 : (finalAmount || 0) + calculatedShippingCharge).toFixed(2)}
+              </span>
             </div>
+
+            {!isCartEmpty && !hasCalculatedShipping && shippingEstimate.status !== "loading" && (
+              <div style={{ fontSize: "12px", color: "#9ca3af", marginTop: "-8px", marginBottom: "12px" }}>
+                *Shipping charges will be calculated based on your delivery PIN code at checkout.
+              </div>
+            )}
 
             <div className="save">
               You will save ₹{discount} on this order

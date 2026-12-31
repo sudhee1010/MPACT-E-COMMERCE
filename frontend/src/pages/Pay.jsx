@@ -534,8 +534,50 @@ const Pay = () => {
   const [shippingRatesLoading, setShippingRatesLoading] = useState(false);
   const [availableCouriers, setAvailableCouriers] = useState([]);
   const [selectedCourier, setSelectedCourier] = useState(null);
+  const [courierDropdownOpen, setCourierDropdownOpen] = useState(false);
+  const courierDropdownRef = useRef(null);
   const [rateSource, setRateSource] = useState("flat");
   const [isPincodeServiceable, setIsPincodeServiceable] = useState(true);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (
+        courierDropdownRef.current &&
+        !courierDropdownRef.current.contains(e.target)
+      ) {
+        setCourierDropdownOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === "Escape") setCourierDropdownOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, []);
+
+  const formatCourierEta = (courier) => {
+    if (!courier) return "";
+    const days = Number(courier.estimatedDeliveryDays);
+    if (Number.isFinite(days) && days > 0) {
+      return `ETA: ${days} ${days === 1 ? "day" : "days"}`;
+    }
+    if (courier.etd) {
+      const parsed = new Date(courier.etd);
+      if (!Number.isNaN(parsed.getTime())) {
+        const diffDays = Math.max(
+          1,
+          Math.ceil((parsed.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+        );
+        return `ETA: ${diffDays} ${diffDays === 1 ? "day" : "days"}`;
+      }
+      return `ETA: ${courier.etd}`;
+    }
+    return "";
+  };
 
   const flatShippingCharge = storeSettings.shippingChargeEnabled
     ? Math.max(Number(storeSettings.shippingCharge) || 0, 0)
@@ -591,7 +633,7 @@ const Pay = () => {
   /* ================= FETCH DYNAMIC SHIPROCKET COURIER RATES ================= */
   useEffect(() => {
     if (orderId || !settingsLoaded) return;
-    if (!storeSettings.shippingChargeEnabled || !storeSettings.useDynamicShiprocketRates) {
+    if (!storeSettings.useDynamicShiprocketRates) {
       setRateSource("flat");
       setAvailableCouriers([]);
       setSelectedCourier(null);
@@ -625,8 +667,13 @@ const Pay = () => {
 
         setIsPincodeServiceable(data.serviceable !== false);
         setRateSource(data.rateSource || "flat");
-        setAvailableCouriers(data.couriers || []);
-        setSelectedCourier(data.selectedCourier || data.couriers?.[0] || null);
+        const sortedCouriers = [...(data.couriers || [])].sort(
+          (a, b) =>
+            Number(a.freightCharge ?? a.rate ?? 0) -
+            Number(b.freightCharge ?? b.rate ?? 0)
+        );
+        setAvailableCouriers(sortedCouriers);
+        setSelectedCourier(sortedCouriers[0] || data.selectedCourier || null);
       } catch (err) {
         if (!cancelled) {
           console.error("Failed to fetch live Shiprocket rates:", err);
@@ -973,6 +1020,7 @@ const Pay = () => {
       );
 
       createdOrderId = codOrderData.orderId || createdOrderId;
+      const checkoutIntentId = codOrderData.checkoutIntentId || null;
 
       // 2. If configured COD fee is ₹0, confirm COD order directly without Razorpay
       if (!codOrderData.requiresUpfrontPayment) {
@@ -1015,6 +1063,7 @@ const Pay = () => {
             const { data: verifyData } = await api.post(
               "/api/payment/verify-cod-fee",
               {
+                checkoutIntentId,
                 orderId: createdOrderId,
                 razorpay_order_id: response.razorpay_order_id,
                 razorpay_payment_id: response.razorpay_payment_id,
@@ -1049,6 +1098,7 @@ const Pay = () => {
             document.body.style.overflow = "auto";
             try {
               await api.post("/api/payment/cod-fee-failed", {
+                checkoutIntentId,
                 orderId: createdOrderId,
                 reason: "Customer cancelled upfront COD fee payment",
               });
@@ -1074,6 +1124,7 @@ const Pay = () => {
       razorpay.on("payment.failed", async function (resp) {
         try {
           await api.post("/api/payment/cod-fee-failed", {
+            checkoutIntentId,
             orderId: createdOrderId,
             reason: resp?.error?.description || "COD fee payment failed",
           });
@@ -1454,9 +1505,13 @@ const Pay = () => {
           )}
 
           {!orderId && rateSource === "shiprocket" && availableCouriers.length > 0 && (
-            <div style={{ margin: "12px 0 16px" }}>
+            <div
+              ref={courierDropdownRef}
+              style={{ margin: "12px 0 16px", position: "relative", width: "100%" }}
+            >
               <div
                 style={{
+                  display: "block",
                   fontSize: 12,
                   fontWeight: 700,
                   color: "#facc15",
@@ -1467,61 +1522,215 @@ const Pay = () => {
               >
                 Select Delivery Partner (Live Rates)
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 190, overflowY: "auto" }}>
-                {availableCouriers.slice(0, 5).map((courier) => {
-                  const isSelected =
-                    Number(selectedCourier?.courierCompanyId) ===
-                    Number(courier.courierCompanyId);
-                  return (
-                    <button
-                      key={courier.courierCompanyId}
-                      type="button"
-                      onClick={() => setSelectedCourier(courier)}
+
+              {/* Custom responsive dropdown trigger — stays strictly within container width */}
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={courierDropdownOpen}
+                onClick={() => setCourierDropdownOpen((prev) => !prev)}
+                style={{
+                  width: "100%",
+                  maxWidth: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  padding: "11px 12px",
+                  borderRadius: 10,
+                  border: "1.5px solid #facc15",
+                  background: "#232323",
+                  color: "#ffffff",
+                  textAlign: "left",
+                  cursor: "pointer",
+                  boxSizing: "border-box",
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "#ffffff",
+                      wordBreak: "break-word",
+                      lineHeight: 1.3,
+                    }}
+                  >
+                    {selectedCourier?.courierName || "Choose delivery partner"}
+                  </div>
+                  {selectedCourier && (
+                    <div
                       style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        width: "100%",
-                        textAlign: "left",
-                        padding: "10px 12px",
-                        borderRadius: 10,
-                        border: isSelected ? "1.5px solid #facc15" : "1px solid #3f3f46",
-                        background: isSelected ? "rgba(250, 204, 21, 0.1)" : "#232323",
-                        color: "#fff",
-                        cursor: "pointer",
-                        gap: 8,
+                        fontSize: 11,
+                        color: "#9ca3af",
+                        marginTop: 2,
+                        wordBreak: "break-word",
                       }}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                          <span>{courier.courierName}</span>
-                          {courier.isRecommended && (
-                            <span
-                              style={{
-                                fontSize: 10,
-                                padding: "1px 6px",
-                                borderRadius: 999,
-                                background: "#facc15",
-                                color: "#000",
-                                fontWeight: 700,
-                              }}
-                            >
-                              Recommended
-                            </span>
-                          )}
+                      {formatCourierEta(selectedCourier)}
+                      {selectedCourier.mode ? ` · ${selectedCourier.mode}` : ""}
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    flexShrink: 0,
+                  }}
+                >
+                  {selectedCourier && (
+                    <span
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 700,
+                        color: "#facc15",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      ₹{Number(selectedCourier.freightCharge ?? selectedCourier.rate).toFixed(2)}
+                    </span>
+                  )}
+                  <span
+                    style={{
+                      color: "#facc15",
+                      fontSize: 12,
+                      transform: courierDropdownOpen ? "rotate(180deg)" : "rotate(0deg)",
+                      transition: "transform 0.2s ease",
+                      display: "inline-block",
+                    }}
+                  >
+                    ▼
+                  </span>
+                </div>
+              </button>
+
+              {/* Custom dropdown menu strictly bounded inside the card & viewport */}
+              {courierDropdownOpen && (
+                <div
+                  role="listbox"
+                  style={{
+                    position: "absolute",
+                    top: "calc(100% + 6px)",
+                    left: 0,
+                    right: 0,
+                    width: "100%",
+                    maxWidth: "100%",
+                    zIndex: 50,
+                    background: "#1c1c1c",
+                    border: "1.5px solid #facc15",
+                    borderRadius: 10,
+                    boxShadow: "0 12px 28px rgba(0,0,0,0.65)",
+                    overflow: "hidden",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  {availableCouriers.map((courier, idx) => {
+                    const isSelected =
+                      Number(selectedCourier?.courierCompanyId) ===
+                      Number(courier.courierCompanyId);
+                    const price = Number(courier.freightCharge ?? courier.rate).toFixed(2);
+                    const etaLabel = formatCourierEta(courier);
+                    return (
+                      <button
+                        key={courier.courierCompanyId}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSelectedCourier(courier);
+                          setCourierDropdownOpen(false);
+                        }}
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          padding: "10px 12px",
+                          background: isSelected
+                            ? "rgba(250, 204, 21, 0.14)"
+                            : "transparent",
+                          border: "none",
+                          borderBottom:
+                            idx < availableCouriers.length - 1
+                              ? "1px solid #2e2e2e"
+                              : "none",
+                          color: "#ffffff",
+                          textAlign: "left",
+                          cursor: "pointer",
+                          boxSizing: "border-box",
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
+                            style={{
+                              fontSize: 13,
+                              fontWeight: isSelected ? 700 : 600,
+                              color: isSelected ? "#facc15" : "#ffffff",
+                              wordBreak: "break-word",
+                              lineHeight: 1.3,
+                            }}
+                          >
+                            {courier.courierName}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: "#9ca3af",
+                              marginTop: 2,
+                              wordBreak: "break-word",
+                            }}
+                          >
+                            {etaLabel}
+                            {courier.mode ? ` · ${courier.mode}` : ""}
+                          </div>
                         </div>
-                        <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>
-                          {courier.etd ? `Est. ${courier.etd}` : courier.mode}
-                          {courier.mode ? ` · ${courier.mode}` : ""}
+                        <div
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: "#facc15",
+                            whiteSpace: "nowrap",
+                            flexShrink: 0,
+                          }}
+                        >
+                          ₹{price}
                         </div>
-                      </div>
-                      <div style={{ fontWeight: 700, fontSize: 13, color: "#facc15", whiteSpace: "nowrap" }}>
-                        ₹{Number(courier.freightCharge ?? courier.rate).toFixed(2)}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedCourier && (
+                <div
+                  style={{
+                    marginTop: 6,
+                    fontSize: 11,
+                    color: "#9ca3af",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span>
+                    {formatCourierEta(selectedCourier)
+                      ? `${formatCourierEta(selectedCourier).replace(
+                          "ETA:",
+                          "ETA (Estimated Time of Arrival):"
+                        )}`
+                      : ""}
+                    {selectedCourier.mode ? ` · ${selectedCourier.mode}` : ""}
+                  </span>
+                  <span style={{ color: "#facc15", fontWeight: 600 }}>
+                    ₹{Number(selectedCourier.freightCharge ?? selectedCourier.rate).toFixed(2)}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

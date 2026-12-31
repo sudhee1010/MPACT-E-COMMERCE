@@ -379,8 +379,10 @@ export const placeOrder = async (req, res) => {
 ========================================================= */
 export const getMyOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ user: req.user._id })
-      .sort({ createdAt: -1 });
+    const orders = await Order.find({
+      user: req.user._id,
+      orderStatus: { $ne: "initiated" },
+    }).sort({ createdAt: -1 });
 
     res.json(orders);
   } catch (error) {

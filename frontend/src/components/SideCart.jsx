@@ -4,6 +4,7 @@ import { useCart } from "../context/CartContext";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { ShoppingCart } from "lucide-react";
+import { useCartShippingEstimate } from "../hooks/useCartShippingEstimate";
 
 export default function SideCart() {
   const {
@@ -294,6 +295,19 @@ export default function SideCart() {
   }, [openSideCart]);
 
   const isEmpty = user ? cartItems.length === 0 : guestCartItems.length === 0;
+
+  const shippingEstimate = useCartShippingEstimate({
+    user,
+    cartItems: displayItems,
+    enabled: openSideCart && !isEmpty,
+  });
+
+  const hasCalculatedShipping =
+    shippingEstimate.status === "calculated" &&
+    typeof shippingEstimate.shippingCharge === "number";
+  const calculatedShippingCharge = hasCalculatedShipping
+    ? shippingEstimate.shippingCharge
+    : 0;
 
   return (
     <>
@@ -952,14 +966,36 @@ export default function SideCart() {
               </div>
 
               <div className="sc-row">
-                <span>Shipping charge</span>
-                <span>₹40</span>
+                <span>
+                  Shipping charge
+                  {hasCalculatedShipping && shippingEstimate.pincode
+                    ? ` (${shippingEstimate.pincode})`
+                    : ""}
+                </span>
+                {shippingEstimate.status === "loading" ? (
+                  <span style={{ color: "#9ca3af", fontSize: "12px" }}>Calculating...</span>
+                ) : hasCalculatedShipping ? (
+                  calculatedShippingCharge > 0 ? (
+                    <span>₹{calculatedShippingCharge.toFixed(2)}</span>
+                  ) : (
+                    <span className="sc-green">FREE</span>
+                  )
+                ) : (
+                  <span style={{ color: "#ffeb00", fontSize: "12px" }}>
+                    Shipping charges apply
+                  </span>
+                )}
               </div>
 
               <div className="sc-row sc-green">
-                <span>Total</span>
-                <span>₹{(totalWithTax + 40).toFixed(2)}</span>
+                <span>{hasCalculatedShipping ? "Total" : "Subtotal + Tax"}</span>
+                <span>₹{(totalWithTax + calculatedShippingCharge).toFixed(2)}</span>
               </div>
+              {!hasCalculatedShipping && shippingEstimate.status !== "loading" && (
+                <div style={{ fontSize: "11px", color: "#9ca3af", textAlign: "right", marginTop: "-4px" }}>
+                  *Shipping charges will be calculated at checkout
+                </div>
+              )}
             </div>
 
             <div className="sc-footer">

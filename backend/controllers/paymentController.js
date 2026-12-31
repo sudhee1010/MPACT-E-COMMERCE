@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import defaultRazorpay from "../utils/razorpay.js";
 import Order from "../models/Order.js";
+import CodCheckoutIntent from "../models/CodCheckoutIntent.js";
 import Cart from "../models/Cart.js";
 import Product from "../models/Product.js";
 import Coupon from "../models/Coupon.js";
@@ -25,6 +26,7 @@ import {
 } from "../utils/codFeeUtils.js";
 import {
   confirmCodFeePayment,
+  confirmCodCheckoutIntent,
   recordPrepaidPayment,
 } from "../utils/codPaymentService.js";
 
@@ -640,34 +642,36 @@ export const createCodFeePaymentOrder = async (req, res) => {
         codFeePaid: codFee,
       });
 
-      order = await Order.create({
+      // If configured COD fee is ₹0, no upfront Razorpay payment is needed
+      if (codFee <= 0) {
+        return res.status(200).json({
+          requiresUpfrontPayment: false,
+          codFee: 0,
+          codFeeType: codFeeMeta.codFeeType,
+          deliveryBalance: totals.totalAmount,
+          totalAmount: totals.totalAmount,
+        });
+      }
+
+      // Create Razorpay order strictly for the COD FEE ONLY (never full order value)
+      // IMPORTANT: Store a temporary CodCheckoutIntent (NOT an Order in MongoDB)
+      // so failed/abandoned attempts NEVER appear in Admin Orders or Customer Orders.
+      const intent = await CodCheckoutIntent.create({
         user: req.user._id,
         orderItems,
         shippingAddress,
-        paymentMethod: "COD",
+        orderType,
         subtotal: totals.subtotal,
         discount: totals.discount,
+        appliedCoupon: appliedCouponObj,
+        couponApplied: discount > 0,
         taxAmount: totals.taxAmount,
         shippingCharge: totals.shippingCharge,
         codCharge: codFee,
         codFeeType: codFeeMeta.codFeeType,
         codFeeConfigSnapshot: codFeeMeta.snapshot,
-        codFeePayment: {
-          amount: codFee,
-          paidAmount: 0,
-          status: codFee > 0 ? "pending" : "not_required",
-        },
-        deliveryPayment: {
-          balanceAmount: totals.deliveryBalance,
-          collectedAmount: 0,
-          status: "pending",
-        },
         totalAmount: totals.totalAmount,
-        couponApplied: discount > 0,
-        appliedCoupon: appliedCouponObj,
-        orderStatus: "initiated",
-        paymentStatus: "pending",
-        orderType,
+        deliveryBalance: totals.deliveryBalance,
         shiprocket: {
           selectedCourierId:
             rateInfo.courier?.courierCompanyId ||
@@ -677,6 +681,42 @@ export const createCodFeePaymentOrder = async (req, res) => {
           estimatedDeliveryDate: rateInfo.courier?.etd || null,
           rateSource: rateInfo.rateSource || "flat",
         },
+        status: "pending",
+      });
+
+      const feeInPaise = toPaise(codFee);
+      const razorpayOrder = await getRazorpayClient().orders.create({
+        amount: feeInPaise,
+        currency: "INR",
+        receipt: `cod_fee_${intent._id.toString().slice(-8)}_${Date.now().toString().slice(-6)}`,
+        notes: {
+          checkoutIntentId: intent._id.toString(),
+          paymentPurpose: "cod_fee",
+          codFeeAmount: String(codFee),
+          deliveryBalance: String(totals.deliveryBalance),
+        },
+      });
+
+      intent.razorpayOrderId = razorpayOrder.id;
+      await intent.save();
+
+      return res.status(200).json({
+        requiresUpfrontPayment: true,
+        checkoutIntentId: intent._id,
+        orderId: intent._id,
+        razorpayOrderId: razorpayOrder.id,
+        amount: razorpayOrder.amount,
+        currency: razorpayOrder.currency || "INR",
+        key: process.env.RAZORPAY_KEY_ID,
+        codFee,
+        codFeeType: intent.codFeeType,
+        codFeeConfigSnapshot: intent.codFeeConfigSnapshot,
+        subtotal: intent.subtotal,
+        discount: intent.discount,
+        taxAmount: intent.taxAmount,
+        shippingCharge: intent.shippingCharge,
+        totalAmount: intent.totalAmount,
+        deliveryBalance: intent.deliveryBalance,
       });
     }
 
@@ -763,17 +803,66 @@ export const createCodFeePaymentOrder = async (req, res) => {
 export const verifyCodFeePayment = async (req, res) => {
   try {
     const {
+      checkoutIntentId,
       orderId,
       razorpay_order_id,
       razorpay_payment_id,
       razorpay_signature,
     } = req.body;
 
-    if (!orderId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    const targetId = checkoutIntentId || orderId;
+    if (!targetId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ message: "Invalid COD fee payment verification data" });
     }
 
-    const order = await Order.findById(orderId);
+    // 1. Check CodCheckoutIntent first (standard flow: Order is created ONLY after verification)
+    let intent = await CodCheckoutIntent.findById(targetId);
+    if (!intent) {
+      intent = await CodCheckoutIntent.findOne({ razorpayOrderId: razorpay_order_id });
+    }
+
+    if (intent) {
+      if (intent.user.toString() !== req.user._id.toString()) {
+        return res.status(403).json({ message: "Not authorized" });
+      }
+      if (intent.razorpayOrderId && intent.razorpayOrderId !== razorpay_order_id) {
+        return res.status(400).json({ message: "Razorpay order ID mismatch" });
+      }
+
+      const expectedSignature = crypto
+        .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
+        .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+        .digest("hex");
+
+      if (expectedSignature !== razorpay_signature) {
+        if (intent.status !== "confirmed") {
+          intent.status = "failed";
+          intent.failureReason = "Invalid Razorpay signature";
+          await intent.save();
+        }
+        return res.status(400).json({ message: "COD fee payment verification failed" });
+      }
+
+      const result = await confirmCodCheckoutIntent({
+        intent,
+        razorpayOrderId: razorpay_order_id,
+        razorpayPaymentId: razorpay_payment_id,
+        razorpaySignature: razorpay_signature,
+        verifiedAmount: intent.codCharge,
+        source: "verify",
+      });
+
+      return res.status(200).json({
+        message: result.alreadyProcessed
+          ? "COD fee payment already verified"
+          : "COD fee verified and order confirmed",
+        alreadyProcessed: result.alreadyProcessed,
+        order: result.order,
+      });
+    }
+
+    // 2. Fallback: existing Order retry flow
+    const order = await Order.findById(targetId);
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
@@ -831,17 +920,37 @@ export const verifyCodFeePayment = async (req, res) => {
 };
 
 /* =========================================================
-   RECORD FAILED COD FEE PAYMENT (DOES NOT CONFIRM ORDER)
+   RECORD FAILED COD FEE PAYMENT (DOES NOT CREATE/CONFIRM ORDER)
    POST /api/payment/cod-fee-failed
 ========================================================= */
 export const markCodFeePaymentFailed = async (req, res) => {
   try {
-    const { orderId, reason } = req.body;
-    if (!orderId) {
-      return res.status(400).json({ message: "orderId is required" });
+    const targetId = req.body?.checkoutIntentId || req.body?.orderId;
+    const reason = req.body?.reason;
+    if (!targetId) {
+      return res.status(400).json({ message: "checkoutIntentId or orderId is required" });
     }
 
-    const order = await Order.findById(orderId);
+    // 1. Mark CodCheckoutIntent failed (no Order exists in DB)
+    const intent = await CodCheckoutIntent.findById(targetId);
+    if (intent) {
+      if (intent.user.toString() !== req.user._id.toString()) {
+        return res.status(403).json({ message: "Not authorized" });
+      }
+      if (intent.status === "confirmed") {
+        return res.status(200).json({ message: "COD fee already paid" });
+      }
+      intent.status = "failed";
+      intent.failureReason = reason || "Payment cancelled or failed";
+      await intent.save();
+      return res.status(200).json({
+        message: reason || "COD fee payment failed. Order was not created.",
+        orderCreated: false,
+      });
+    }
+
+    // 2. Legacy fallback for existing initiated Order
+    const order = await Order.findById(targetId);
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
@@ -849,7 +958,6 @@ export const markCodFeePaymentFailed = async (req, res) => {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    // Never downgrade an already-verified COD fee payment
     if (order.codFeePayment?.status === "paid") {
       return res.status(200).json({ message: "COD fee already paid", order });
     }
@@ -910,7 +1018,46 @@ export const handleRazorpayWebhook = async (req, res) => {
       return res.status(200).json({ received: true, ignored: true });
     }
 
-    // Match COD fee order by razorpayOrderId
+    // 1. Match CodCheckoutIntent by razorpayOrderId first
+    const codIntent = await CodCheckoutIntent.findOne({ razorpayOrderId: rzpOrderId });
+    if (codIntent) {
+      if (event === "payment.captured" || event === "order.paid") {
+        const result = await confirmCodCheckoutIntent({
+          intent: codIntent,
+          razorpayOrderId: rzpOrderId,
+          razorpayPaymentId: rzpPaymentId,
+          verifiedAmount: paidAmountRupees,
+          webhookEventId: eventId,
+          source: "webhook",
+        });
+        return res.status(200).json({
+          received: true,
+          matched: true,
+          alreadyProcessed: result.alreadyProcessed,
+          orderId: result.order._id,
+          orderStatus: result.order.orderStatus,
+          paymentStatus: result.order.paymentStatus,
+        });
+      }
+
+      if (event === "payment.failed") {
+        if (codIntent.status !== "confirmed") {
+          codIntent.status = "failed";
+          codIntent.failureReason = paymentEntity?.error_description || "Webhook payment.failed";
+          await codIntent.save();
+        }
+        return res.status(200).json({
+          received: true,
+          matched: true,
+          orderCreated: false,
+          codFeeStatus: "failed",
+        });
+      }
+
+      return res.status(200).json({ received: true, matched: true, event });
+    }
+
+    // 2. Fallback: Match existing Order by razorpayOrderId
     const codOrder = await Order.findOne({ "codFeePayment.razorpayOrderId": rzpOrderId });
     if (!codOrder) {
       return res.status(200).json({ received: true, matched: false });

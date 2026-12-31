@@ -6,6 +6,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 
 import User from "../models/User.js";
 import Order from "../models/Order.js";
+import CodCheckoutIntent from "../models/CodCheckoutIntent.js";
 import Product from "../models/Product.js";
 import Category from "../models/Category.js";
 import Cart from "../models/Cart.js";
@@ -22,7 +23,7 @@ import {
   handleRazorpayWebhook,
   __setRazorpayClientForTests,
 } from "../controllers/paymentController.js";
-import { markCODAsPaid } from "../controllers/adminOrderController.js";
+import { getAllOrders, markCODAsPaid } from "../controllers/adminOrderController.js";
 import {
   getDeleteAccountEligibility,
   requestDeleteAccountOtp,
@@ -103,6 +104,7 @@ test.beforeEach(async () => {
   await Promise.all([
     User.deleteMany({}),
     Order.deleteMany({}),
+    CodCheckoutIntent.deleteMany({}),
     Product.deleteMany({}),
     Category.deleteMany({}),
     Cart.deleteMany({}),
@@ -263,24 +265,33 @@ test("COD Fixed Fee E2E: Razorpay charges COD fee only, failed payment does not 
   assert.equal(razorpayCalls.length, 1);
   assert.equal(razorpayCalls[0].amount, 10000);
 
-  const orderId = createRes.payload.orderId;
+  const checkoutIntentId = createRes.payload.checkoutIntentId;
   const rzpOrderId = createRes.payload.razorpayOrderId;
 
-  // 2. Failed payment must NOT confirm the COD order
-  const failRes = createMockRes();
-  await markCodFeePaymentFailed({ user, body: { orderId, reason: "Card declined" } }, failRes);
-  assert.equal(failRes.statusCode, 200);
-  let dbOrder = await Order.findById(orderId);
-  assert.equal(dbOrder.orderStatus, "initiated");
-  assert.equal(dbOrder.codFeePayment.status, "failed");
+  // CRITICAL: Before payment is verified, ZERO Order document exists and Admin Orders MUST be empty!
+  assert.equal(await Order.countDocuments({}), 0);
+  const adminOrdersBeforeRes = createMockRes();
+  await getAllOrders({}, adminOrdersBeforeRes);
+  assert.equal(adminOrdersBeforeRes.payload.length, 0);
 
-  // 3. Invalid signature must NOT confirm the COD order
+  // 2. Failed/dismissed payment must NOT create any Order or reach Admin side
+  const failRes = createMockRes();
+  await markCodFeePaymentFailed(
+    { user, body: { checkoutIntentId, reason: "Card declined" } },
+    failRes
+  );
+  assert.equal(failRes.statusCode, 200);
+  assert.equal(await Order.countDocuments({}), 0);
+  const failedIntent = await CodCheckoutIntent.findById(checkoutIntentId);
+  assert.equal(failedIntent.status, "failed");
+
+  // 3. Invalid signature must NOT create any Order or reach Admin side
   const badSigRes = createMockRes();
   await verifyCodFeePayment(
     {
       user,
       body: {
-        orderId,
+        checkoutIntentId,
         razorpay_order_id: rzpOrderId,
         razorpay_payment_id: "pay_cod_001",
         razorpay_signature: "invalid_signature",
@@ -289,17 +300,16 @@ test("COD Fixed Fee E2E: Razorpay charges COD fee only, failed payment does not 
     badSigRes
   );
   assert.equal(badSigRes.statusCode, 400);
-  dbOrder = await Order.findById(orderId);
-  assert.equal(dbOrder.orderStatus, "initiated");
+  assert.equal(await Order.countDocuments({}), 0);
 
-  // 4. Valid Razorpay verification confirms COD order, keeps paymentStatus = "partially_paid" (NOT "paid")
+  // 4. Valid Razorpay verification creates & confirms COD order, keeps paymentStatus = "partially_paid" (NOT "paid")
   const validSig = signRzp(rzpOrderId, "pay_cod_001", process.env.RAZORPAY_KEY_SECRET);
   const verifyRes = createMockRes();
   await verifyCodFeePayment(
     {
       user,
       body: {
-        orderId,
+        checkoutIntentId,
         razorpay_order_id: rzpOrderId,
         razorpay_payment_id: "pay_cod_001",
         razorpay_signature: validSig,
@@ -315,13 +325,19 @@ test("COD Fixed Fee E2E: Razorpay charges COD fee only, failed payment does not 
   assert.equal(verifyRes.payload.order.deliveryPayment.balanceAmount, 1090);
   assert.equal(verifyRes.payload.order.deliveryPayment.status, "pending");
 
-  // 5. Repeated callback AND Razorpay webhook MUST be idempotent (no duplicate PaymentRecord)
+  const orderId = verifyRes.payload.order._id.toString();
+  assert.equal(await Order.countDocuments({}), 1);
+  const adminOrdersAfterRes = createMockRes();
+  await getAllOrders({}, adminOrdersAfterRes);
+  assert.equal(adminOrdersAfterRes.payload.length, 1);
+
+  // 5. Repeated callback AND Razorpay webhook MUST be idempotent (no duplicate Order or PaymentRecord)
   const repeatVerifyRes = createMockRes();
   await verifyCodFeePayment(
     {
       user,
       body: {
-        orderId,
+        checkoutIntentId,
         razorpay_order_id: rzpOrderId,
         razorpay_payment_id: "pay_cod_001",
         razorpay_signature: validSig,
@@ -331,6 +347,7 @@ test("COD Fixed Fee E2E: Razorpay charges COD fee only, failed payment does not 
   );
   assert.equal(repeatVerifyRes.statusCode, 200);
   assert.equal(repeatVerifyRes.payload.alreadyProcessed, true);
+  assert.equal(await Order.countDocuments({}), 1);
 
   const webhookBody = {
     event: "payment.captured",
@@ -377,7 +394,7 @@ test("COD Fixed Fee E2E: Razorpay charges COD fee only, failed payment does not 
   );
   assert.equal(changeRes.statusCode, 200);
 
-  dbOrder = await Order.findById(orderId);
+  let dbOrder = await Order.findById(orderId);
   assert.equal(dbOrder.codFeeType, "fixed");
   assert.equal(dbOrder.codCharge, 100);
   assert.equal(dbOrder.codFeeConfigSnapshot.fixedAmount, 100);

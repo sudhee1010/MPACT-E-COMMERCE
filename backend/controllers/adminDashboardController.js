@@ -91,7 +91,7 @@ export const getMonthlyAnalytics = async (req, res) => {
  */
 export const getRecentOrders = async (req, res) => {
   try {
-    const orders = await Order.find()
+    const orders = await Order.find({ orderStatus: { $ne: "initiated" } })
       .populate("user", "name email")
       .populate("orderItems.product", "name")
       .sort({ createdAt: -1 })

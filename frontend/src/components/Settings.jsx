@@ -206,7 +206,7 @@ export function Settings() {
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
-        {/* SHIPPING CHARGE CARD */}
+        {/* UNIFIED SHIPPING & SHIPROCKET DELIVERY CARD */}
         <div className="bg-[#0f0f0f] border border-gray-800 rounded-2xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-800 pb-4">
             <div className="flex items-center gap-3">
@@ -215,63 +215,264 @@ export function Settings() {
               </div>
               <div>
                 <h2 className="text-lg font-semibold text-white">
-                  Shipping Charge
+                  Shipping Charge &amp; Shiprocket Delivery
                 </h2>
                 <p className="text-xs text-gray-400">
-                  Turn shipping fee ON or OFF and set the charge amount
+                  Manage flat fallback shipping fee, live Shiprocket courier rates, pickup warehouse, package defaults, and webhook tracking
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <span
-                className={`text-xs font-semibold px-3 py-1 rounded-full ${
-                  shippingChargeEnabled
-                    ? "bg-green-900/60 text-green-400"
-                    : "bg-gray-800 text-gray-400"
-                }`}
+            <div className="flex items-center gap-2">
+              {srStatus?.connected ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-green-900/60 text-green-400">
+                  <CheckCircle2 size={14} /> Connected
+                </span>
+              ) : srStatus?.configured ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-red-900/60 text-red-400">
+                  <AlertTriangle size={14} /> Auth Error
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-yellow-900/50 text-yellow-300">
+                  <AlertTriangle size={14} /> Credentials Needed in .env
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={fetchShiprocketStatus}
+                disabled={srStatusLoading}
+                className="p-2 rounded-lg bg-[#1a1a1a] border border-gray-700 hover:border-yellow-400 text-gray-300 hover:text-yellow-400 transition-colors"
+                title="Refresh Shiprocket status"
               >
-                {shippingChargeEnabled ? "ON" : "OFF (Free Shipping)"}
-              </span>
-              <ToggleSwitch
-                checked={shippingChargeEnabled}
-                onChange={setShippingChargeEnabled}
-                label="Toggle shipping charge"
+                <RefreshCw size={15} className={srStatusLoading ? "animate-spin" : ""} />
+              </button>
+            </div>
+          </div>
+
+          {srStatus?.connectionError && (
+            <div className="p-3 rounded-xl bg-red-900/20 border border-red-800 text-xs text-red-300">
+              Connection error: {srStatus.connectionError}
+            </div>
+          )}
+
+          {/* Dynamic Live Shiprocket Rates Toggle */}
+          <div className="flex items-center justify-between gap-4 bg-[#1a1a1a] p-4 rounded-xl border border-gray-800">
+            <div>
+              <div className="text-sm font-medium text-white">
+                Dynamic Live Shiprocket Rates at Checkout
+              </div>
+              <p className="text-xs text-gray-400 mt-0.5">
+                When ON, live Shiprocket courier options &amp; rates are used at checkout (works even if Flat Shipping Charge below is OFF).
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={useDynamicShiprocketRates}
+              onChange={setUseDynamicShiprocketRates}
+              label="Toggle dynamic Shiprocket checkout rates"
+            />
+          </div>
+
+          {/* Flat / Fallback Shipping Charge */}
+          <div className="bg-[#1a1a1a] p-4 rounded-xl border border-gray-800 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium text-white">
+                  Flat Shipping Charge (Manual / Fallback)
+                </div>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Applied when Dynamic Shiprocket Rates is OFF or unavailable. Turning this OFF sets fallback shipping to FREE without disabling Shiprocket.
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span
+                  className={`text-xs font-semibold px-3 py-1 rounded-full ${
+                    shippingChargeEnabled
+                      ? "bg-green-900/60 text-green-400"
+                      : "bg-gray-800 text-gray-400"
+                  }`}
+                >
+                  {shippingChargeEnabled ? "ON" : "OFF (Free Fallback)"}
+                </span>
+                <ToggleSwitch
+                  checked={shippingChargeEnabled}
+                  onChange={setShippingChargeEnabled}
+                  label="Toggle flat shipping charge"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="shippingCharge"
+                className="block text-sm font-medium text-gray-200"
+              >
+                Shipping Charge Amount (₹)
+              </label>
+              <div className="relative max-w-xs">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-yellow-400 font-semibold">
+                  ₹
+                </span>
+                <input
+                  id="shippingCharge"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={shippingCharge}
+                  onChange={(e) => setShippingCharge(e.target.value)}
+                  disabled={!shippingChargeEnabled}
+                  placeholder="Enter shipping charge"
+                  className={`w-full bg-[#121212] border rounded-xl pl-9 pr-4 py-2.5 text-white placeholder-gray-500 focus:outline-none transition-colors ${
+                    shippingChargeEnabled
+                      ? "border-gray-700 focus:border-yellow-400"
+                      : "border-gray-800 opacity-50 cursor-not-allowed"
+                  }`}
+                />
+              </div>
+              <p className="text-xs text-gray-400">
+                {useDynamicShiprocketRates
+                  ? shippingChargeEnabled
+                    ? `Live Shiprocket rates are active; ₹${previewShipping} is used only if Shiprocket rates are unavailable.`
+                    : "Live Shiprocket rates are active; fallback shipping is FREE (₹0) if Shiprocket rates are unavailable."
+                  : shippingChargeEnabled
+                  ? `Flat shipping charge of ₹${previewShipping} will be applied at checkout.`
+                  : "Flat shipping is OFF. Customers will get FREE shipping (₹0) at checkout."}
+              </p>
+            </div>
+          </div>
+
+          {/* Pickup Location Picker (if connected) */}
+          {srStatus?.locations?.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-yellow-400 uppercase tracking-wider">
+                Detected Shiprocket Pickup Locations (Click to Apply)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {srStatus.locations.map((loc) => (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    onClick={() => {
+                      setPickupLocation(loc.pickupLocation || "");
+                      setPickupPincode(String(loc.pincode || ""));
+                      toast.success(`Selected pickup location: ${loc.pickupLocation}`);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#1a1a1a] border border-gray-700 hover:border-yellow-400 text-xs text-gray-200 transition-colors"
+                  >
+                    <strong>{loc.pickupLocation}</strong> · {loc.city} ({loc.pincode})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Pickup Location & Pincode */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label htmlFor="pickupLocation" className="block text-sm font-medium text-gray-200">
+                Shiprocket Pickup Location Name
+              </label>
+              <input
+                id="pickupLocation"
+                type="text"
+                value={pickupLocation}
+                onChange={(e) => setPickupLocation(e.target.value)}
+                placeholder="e.g. work (matches Shiprocket dashboard)"
+                className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-4 py-2.5 text-white placeholder-gray-500 focus:outline-none text-sm"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pickupPincode" className="block text-sm font-medium text-gray-200">
+                Warehouse Pickup Pincode
+              </label>
+              <input
+                id="pickupPincode"
+                type="text"
+                maxLength={6}
+                value={pickupPincode}
+                onChange={(e) => setPickupPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="6-digit origin pincode"
+                className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-4 py-2.5 text-white placeholder-gray-500 focus:outline-none text-sm"
               />
             </div>
           </div>
 
-          <div className="space-y-2">
-            <label
-              htmlFor="shippingCharge"
-              className="block text-sm font-medium text-gray-200"
-            >
-              Shipping Charge Amount (₹)
-            </label>
-            <div className="relative max-w-xs">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-yellow-400 font-semibold">
-                ₹
-              </span>
-              <input
-                id="shippingCharge"
-                type="number"
-                min="0"
-                step="any"
-                value={shippingCharge}
-                onChange={(e) => setShippingCharge(e.target.value)}
-                disabled={!shippingChargeEnabled}
-                placeholder="Enter shipping charge"
-                className={`w-full bg-[#1a1a1a] border rounded-xl pl-9 pr-4 py-3 text-white placeholder-gray-500 focus:outline-none transition-colors ${
-                  shippingChargeEnabled
-                    ? "border-gray-700 focus:border-yellow-400"
-                    : "border-gray-800 opacity-50 cursor-not-allowed"
-                }`}
-              />
+          {/* Default Package Weight & Dimensions */}
+          <div>
+            <div className="text-sm font-medium text-gray-200 mb-2">
+              Default Package Weight &amp; Dimensions (used when product values are unset)
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Weight (kg)</label>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.05"
+                  value={defaultPackageWeight}
+                  onChange={(e) => setDefaultPackageWeight(e.target.value)}
+                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Length (cm)</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={defaultPackageLength}
+                  onChange={(e) => setDefaultPackageLength(e.target.value)}
+                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Breadth (cm)</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={defaultPackageBreadth}
+                  onChange={(e) => setDefaultPackageBreadth(e.target.value)}
+                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Height (cm)</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={defaultPackageHeight}
+                  onChange={(e) => setDefaultPackageHeight(e.target.value)}
+                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Webhook Setup Box */}
+          <div className="bg-[#1a1a1a] border border-gray-800 rounded-xl p-4 space-y-2">
+            <div className="text-xs font-semibold text-yellow-400 uppercase tracking-wider">
+              Webhook Endpoint (Auto-Sync Delivery Statuses)
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 bg-black/50 px-3 py-2 rounded-lg text-xs text-gray-200 overflow-x-auto">
+                {`${(api.defaults.baseURL || window.location.origin).replace(/\/$/, "")}/api/delivery/tracking-webhook`}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  const url = `${(api.defaults.baseURL || window.location.origin).replace(/\/$/, "")}/api/delivery/tracking-webhook`;
+                  navigator.clipboard.writeText(url);
+                  toast.success("Webhook URL copied!");
+                }}
+                className="px-3 py-2 rounded-lg bg-yellow-400/15 hover:bg-yellow-400/25 border border-yellow-400/40 text-yellow-300 text-xs font-semibold flex items-center gap-1"
+              >
+                <Copy size={13} /> Copy
+              </button>
             </div>
             <p className="text-xs text-gray-400">
-              {shippingChargeEnabled
-                ? `Customers will be charged ₹${previewShipping} for shipping at checkout.`
-                : "Shipping charge is currently OFF. Customers will get FREE shipping (₹0) at checkout."}
+              Add this URL in Shiprocket → Settings → API → Webhooks. If you set{" "}
+              <code className="text-gray-200">SHIPROCKET_WEBHOOK_SECRET</code> in{" "}
+              <code className="text-gray-200">backend/.env</code>, pass the same token in the{" "}
+              <code className="text-gray-200">x-api-key</code> header.
             </p>
           </div>
         </div>
@@ -438,240 +639,6 @@ export function Settings() {
               ? `Fixed mode active: ₹${previewCodFixed} additional COD fee paid upfront via Razorpay; full remaining product + shipping + tax balance is collected at delivery.`
               : "Fixed mode active at ₹0 (no upfront COD fee required)."}
           </p>
-        </div>
-
-        {/* SHIPROCKET DELIVERY PLATFORM CARD */}
-        <div className="bg-[#0f0f0f] border border-gray-800 rounded-2xl p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-800 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-yellow-400/10 text-yellow-400">
-                <Package size={22} />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-white">
-                  Shiprocket Delivery Integration
-                </h2>
-                <p className="text-xs text-gray-400">
-                  Live checkout courier rates, auto-order creation, AWB/labels, and webhook tracking
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {srStatus?.connected ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-green-900/60 text-green-400">
-                  <CheckCircle2 size={14} /> Connected
-                </span>
-              ) : srStatus?.configured ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-red-900/60 text-red-400">
-                  <AlertTriangle size={14} /> Auth Error
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-yellow-900/50 text-yellow-300">
-                  <AlertTriangle size={14} /> Credentials Needed in .env
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={fetchShiprocketStatus}
-                disabled={srStatusLoading}
-                className="p-2 rounded-lg bg-[#1a1a1a] border border-gray-700 hover:border-yellow-400 text-gray-300 hover:text-yellow-400 transition-colors"
-                title="Refresh Shiprocket status"
-              >
-                <RefreshCw size={15} className={srStatusLoading ? "animate-spin" : ""} />
-              </button>
-            </div>
-          </div>
-
-          {srStatus?.connectionError && (
-            <div className="p-3 rounded-xl bg-red-900/20 border border-red-800 text-xs text-red-300">
-              Connection error: {srStatus.connectionError}
-            </div>
-          )}
-
-          {/* Dynamic Rates Toggle */}
-          <div className="flex items-center justify-between gap-4 bg-[#1a1a1a] p-4 rounded-xl border border-gray-800">
-            <div>
-              <div className="text-sm font-medium text-white">
-                Dynamic Live Shiprocket Rates at Checkout
-              </div>
-              <p className="text-xs text-gray-400 mt-0.5">
-                When ON, customers see live Shiprocket courier options &amp; rates by pincode (falls back to flat shipping charge if unavailable).
-              </p>
-            </div>
-            <ToggleSwitch
-              checked={useDynamicShiprocketRates}
-              onChange={setUseDynamicShiprocketRates}
-              label="Toggle dynamic Shiprocket checkout rates"
-            />
-          </div>
-
-          {/* Pickup Location Picker (if connected) */}
-          {srStatus?.locations?.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-yellow-400 uppercase tracking-wider">
-                Detected Shiprocket Pickup Locations (Click to Apply)
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {srStatus.locations.map((loc) => (
-                  <button
-                    key={loc.id}
-                    type="button"
-                    onClick={() => {
-                      setPickupLocation(loc.pickupLocation || "");
-                      setPickupPincode(String(loc.pincode || ""));
-                      toast.success(`Selected pickup location: ${loc.pickupLocation}`);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-[#1a1a1a] border border-gray-700 hover:border-yellow-400 text-xs text-gray-200 transition-colors"
-                  >
-                    <strong>{loc.pickupLocation}</strong> · {loc.city} ({loc.pincode})
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Pickup Location & Pincode */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label htmlFor="pickupLocation" className="block text-sm font-medium text-gray-200">
-                Shiprocket Pickup Location Name
-              </label>
-              <input
-                id="pickupLocation"
-                type="text"
-                value={pickupLocation}
-                onChange={(e) => setPickupLocation(e.target.value)}
-                placeholder="e.g. Primary (matches Shiprocket dashboard)"
-                className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-4 py-2.5 text-white placeholder-gray-500 focus:outline-none text-sm"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="pickupPincode" className="block text-sm font-medium text-gray-200">
-                Warehouse Pickup Pincode
-              </label>
-              <input
-                id="pickupPincode"
-                type="text"
-                maxLength={6}
-                value={pickupPincode}
-                onChange={(e) => setPickupPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="6-digit origin pincode"
-                className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-4 py-2.5 text-white placeholder-gray-500 focus:outline-none text-sm"
-              />
-            </div>
-          </div>
-
-          {/* Default Package Weight & Dimensions */}
-          <div>
-            <div className="text-sm font-medium text-gray-200 mb-2">
-              Default Package Weight &amp; Dimensions (used when product values are unset)
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">Weight (kg)</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0.05"
-                  value={defaultPackageWeight}
-                  onChange={(e) => setDefaultPackageWeight(e.target.value)}
-                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">Length (cm)</label>
-                <input
-                  type="number"
-                  min="1"
-                  value={defaultPackageLength}
-                  onChange={(e) => setDefaultPackageLength(e.target.value)}
-                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">Breadth (cm)</label>
-                <input
-                  type="number"
-                  min="1"
-                  value={defaultPackageBreadth}
-                  onChange={(e) => setDefaultPackageBreadth(e.target.value)}
-                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">Height (cm)</label>
-                <input
-                  type="number"
-                  min="1"
-                  value={defaultPackageHeight}
-                  onChange={(e) => setDefaultPackageHeight(e.target.value)}
-                  className="w-full bg-[#1a1a1a] border border-gray-700 focus:border-yellow-400 rounded-xl px-3 py-2 text-white text-sm focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Webhook Setup Box */}
-          <div className="bg-[#1a1a1a] border border-gray-800 rounded-xl p-4 space-y-2">
-            <div className="text-xs font-semibold text-yellow-400 uppercase tracking-wider">
-              Webhook Endpoint (Auto-Sync Delivery Statuses)
-            </div>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 bg-black/50 px-3 py-2 rounded-lg text-xs text-gray-200 overflow-x-auto">
-                {`${(api.defaults.baseURL || window.location.origin).replace(/\/$/, "")}/api/delivery/tracking-webhook`}
-              </code>
-              <button
-                type="button"
-                onClick={() => {
-                  const url = `${(api.defaults.baseURL || window.location.origin).replace(/\/$/, "")}/api/delivery/tracking-webhook`;
-                  navigator.clipboard.writeText(url);
-                  toast.success("Webhook URL copied!");
-                }}
-                className="px-3 py-2 rounded-lg bg-yellow-400/15 hover:bg-yellow-400/25 border border-yellow-400/40 text-yellow-300 text-xs font-semibold flex items-center gap-1"
-              >
-                <Copy size={13} /> Copy
-              </button>
-            </div>
-            <p className="text-xs text-gray-400">
-              Add this URL in Shiprocket → Settings → API → Webhooks. If you set{" "}
-              <code className="text-gray-200">SHIPROCKET_WEBHOOK_SECRET</code> in{" "}
-              <code className="text-gray-200">backend/.env</code>, pass the same token in the{" "}
-              <code className="text-gray-200">x-api-key</code> header.
-            </p>
-          </div>
-        </div>
-
-        {/* LIVE CHECKOUT PREVIEW */}
-        <div className="bg-[#0f0f0f] border border-yellow-400/30 rounded-2xl p-5">
-          <h3 className="text-sm font-semibold text-yellow-400 uppercase tracking-wider mb-3">
-            Checkout Preview
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-            <div className="bg-[#1a1a1a] rounded-xl p-4 border border-gray-800 flex items-center justify-between">
-              <span className="text-gray-400">Shipping Charge</span>
-              <span className="font-semibold text-white">
-                {shippingChargeEnabled && previewShipping > 0
-                  ? `₹${previewShipping}`
-                  : "FREE (₹0)"}
-              </span>
-            </div>
-            <div className="bg-[#1a1a1a] rounded-xl p-4 border border-gray-800 flex items-center justify-between">
-              <span className="text-gray-400">Cash on Delivery</span>
-              <span className="font-semibold text-white">
-                {codEnabled
-                  ? codFeeType === "percentage"
-                    ? previewCodPct > 0
-                      ? `Enabled (+${previewCodPct}% upfront)`
-                      : "Enabled (0%)"
-                    : previewCodFixed > 0
-                    ? `Enabled (+₹${previewCodFixed} upfront)`
-                    : "Enabled (₹0)"
-                  : "Disabled"}
-              </span>
-            </div>
-          </div>
         </div>
 
         {/* SAVE BUTTON */}

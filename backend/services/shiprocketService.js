@@ -210,14 +210,14 @@ const normalizeCouriers = (rawData, isCod) => {
     })
     .filter((c) => Number.isFinite(c.courierCompanyId) && Number.isFinite(c.rate));
 
+  // Sort couriers by lowest shipping charge first (tie-break by fastest delivery)
   couriers.sort((a, b) => {
-    if (a.isRecommended !== b.isRecommended) return a.isRecommended ? -1 : 1;
-    return a.rate - b.rate;
+    const rateDiff = (a.freightCharge ?? a.rate) - (b.freightCharge ?? b.rate);
+    if (rateDiff !== 0) return rateDiff;
+    return (a.estimatedDeliveryDays ?? 999) - (b.estimatedDeliveryDays ?? 999);
   });
 
-  const cheapestCourier = couriers.length
-    ? [...couriers].sort((a, b) => a.rate - b.rate)[0]
-    : null;
+  const cheapestCourier = couriers.length ? couriers[0] : null;
   const fastestCourier = couriers.length
     ? [...couriers].sort(
         (a, b) => (a.estimatedDeliveryDays ?? 999) - (b.estimatedDeliveryDays ?? 999)
@@ -291,9 +291,9 @@ export const checkServiceability = async ({
 
 /**
  * Resolves shipping charge for checkout/order creation.
- * - If admin disabled shippingChargeEnabled => FREE (0)
  * - If Shiprocket is configured & useDynamicShiprocketRates is enabled & valid pincode provided => fetches live rate
- * - Otherwise => falls back cleanly to StoreSettings flat rate
+ *   (works independently of flat shippingChargeEnabled toggle).
+ * - Otherwise => falls back cleanly to StoreSettings flat rate (or FREE 0 if flat shippingChargeEnabled is OFF).
  */
 export const resolveShippingRate = async ({
   deliveryPincode,
@@ -305,18 +305,6 @@ export const resolveShippingRate = async ({
 }) => {
   const settings = storeSettings || (await getOrCreateStoreSettings());
   const flatRate = getEffectiveShippingCharge(settings);
-
-  // Admin explicitly turned OFF shipping charges (Free Shipping)
-  if (!settings.shippingChargeEnabled) {
-    return {
-      shippingCharge: 0,
-      rateSource: "flat",
-      courier: null,
-      couriers: [],
-      serviceable: true,
-      fallbackReason: "free_shipping_enabled",
-    };
-  }
 
   const { pickupPincode } = getPickupConfig(settings);
   const cleanDelivery = String(deliveryPincode || "").trim();
@@ -374,7 +362,8 @@ export const resolveShippingRate = async ({
       );
     }
     if (!chosenCourier) {
-      chosenCourier = serviceability.recommendedCourier || serviceability.couriers[0];
+      // Default to the lowest-cost delivery partner
+      chosenCourier = serviceability.cheapestCourier || serviceability.couriers[0];
     }
 
     // Use freightCharge as the shippingCharge so COD fee stays separately controlled by StoreSettings or courier COD fee

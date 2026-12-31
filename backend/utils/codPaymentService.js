@@ -1,4 +1,5 @@
 import Order from "../models/Order.js";
+import CodCheckoutIntent from "../models/CodCheckoutIntent.js";
 import Cart from "../models/Cart.js";
 import Coupon from "../models/Coupon.js";
 import PaymentRecord from "../models/PaymentRecord.js";
@@ -177,6 +178,152 @@ export const confirmCodFeePayment = async ({
 };
 
 /**
+ * Idempotently converts a verified CodCheckoutIntent into a confirmed Order.
+ * Guarantees that ZERO Order documents exist in the database until the Razorpay
+ * upfront COD fee payment has been verified (via callback or webhook).
+ */
+export const confirmCodCheckoutIntent = async ({
+  intent,
+  razorpayOrderId,
+  razorpayPaymentId,
+  razorpaySignature = null,
+  verifiedAmount = null,
+  webhookEventId = null,
+  source = "verify",
+}) => {
+  if (!intent) {
+    throw new Error("COD checkout intent not found");
+  }
+
+  // Idempotency: if this intent already produced an Order, return it directly
+  if (intent.createdOrder) {
+    const existingOrder = await Order.findById(intent.createdOrder);
+    if (existingOrder) {
+      if (webhookEventId && !existingOrder.codFeePayment?.webhookEventId) {
+        existingOrder.codFeePayment.webhookEventId = webhookEventId;
+        existingOrder.codFeePayment.webhookProcessedAt = new Date();
+        await existingOrder.save();
+      }
+      return { alreadyProcessed: true, order: existingOrder };
+    }
+  }
+
+  // Also check if an Order was already created for this razorpayOrderId (race safety)
+  if (razorpayOrderId) {
+    const existingByRzp = await Order.findOne({
+      "codFeePayment.razorpayOrderId": razorpayOrderId,
+    });
+    if (existingByRzp) {
+      intent.status = "confirmed";
+      intent.createdOrder = existingByRzp._id;
+      await intent.save();
+      return { alreadyProcessed: true, order: existingByRzp };
+    }
+  }
+
+  // Atomic lock: transition intent from pending/failed -> processing so concurrent callback + webhook cannot double-create
+  const locked = await CodCheckoutIntent.findOneAndUpdate(
+    { _id: intent._id, status: { $in: ["pending", "failed"] }, createdOrder: null },
+    { $set: { status: "processing" } },
+    { new: true }
+  );
+
+  if (!locked) {
+    const refreshed = await CodCheckoutIntent.findById(intent._id);
+    if (refreshed?.createdOrder) {
+      const existingOrder = await Order.findById(refreshed.createdOrder);
+      if (existingOrder) return { alreadyProcessed: true, order: existingOrder };
+    }
+    throw new Error("COD payment is already being processed");
+  }
+
+  const expectedFee = roundCurrency(locked.codCharge ?? 0);
+  const paidAmount =
+    verifiedAmount !== null && verifiedAmount !== undefined
+      ? roundCurrency(verifiedAmount)
+      : expectedFee;
+
+  if (paidAmount < expectedFee) {
+    locked.status = "failed";
+    locked.failureReason = "Paid amount less than required COD fee";
+    await locked.save();
+    throw new Error(
+      `Paid COD fee (₹${paidAmount.toFixed(2)}) is less than required COD fee (₹${expectedFee.toFixed(2)})`
+    );
+  }
+
+  try {
+    const intentData = locked.toObject();
+    const orderPayload = {
+      user: intentData.user,
+      orderItems: (intentData.orderItems || []).map((item) => ({
+        product: item.product,
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        image: item.image,
+      })),
+      shippingAddress: intentData.shippingAddress,
+      paymentMethod: "COD",
+      subtotal: intentData.subtotal,
+      discount: intentData.discount,
+      taxAmount: intentData.taxAmount,
+      shippingCharge: intentData.shippingCharge,
+      codCharge: intentData.codCharge,
+      codFeeType: intentData.codFeeType,
+      codFeeConfigSnapshot: intentData.codFeeConfigSnapshot,
+      codFeePayment: {
+        amount: expectedFee,
+        paidAmount: 0,
+        status: "pending",
+        razorpayOrderId: razorpayOrderId || intentData.razorpayOrderId || null,
+      },
+      deliveryPayment: {
+        balanceAmount: intentData.deliveryBalance,
+        collectedAmount: 0,
+        status: "pending",
+      },
+      totalAmount: intentData.totalAmount,
+      couponApplied: Boolean(intentData.couponApplied),
+      orderStatus: "initiated",
+      paymentStatus: "pending",
+      orderType: intentData.orderType,
+      shiprocket: intentData.shiprocket,
+    };
+
+    if (intentData.appliedCoupon?.code) {
+      orderPayload.appliedCoupon = {
+        code: intentData.appliedCoupon.code,
+        discount: intentData.appliedCoupon.discount,
+      };
+    }
+
+    const order = await Order.create(orderPayload);
+
+    const result = await confirmCodFeePayment({
+      order,
+      razorpayOrderId: razorpayOrderId || locked.razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature,
+      verifiedAmount: paidAmount,
+      webhookEventId,
+      source,
+    });
+
+    locked.status = "confirmed";
+    locked.createdOrder = result.order._id;
+    await locked.save();
+
+    return result;
+  } catch (err) {
+    locked.status = "failed";
+    locked.failureReason = err.message;
+    await locked.save();
+    throw err;
+  }
+};
+
+/**
  * Records remaining delivery balance collection for a COD order.
  * Prevents collecting/recording the delivery balance twice.
  * Marks overall order.paymentStatus = "paid" only after delivery collection succeeds.
@@ -205,7 +352,7 @@ export const recordDeliveryCollection = async ({
 
   // If COD fee was required, it must have been paid upfront before collecting delivery balance
   const requiredCodFee = roundCurrency(order.codFeePayment?.amount ?? order.codCharge ?? 0);
-  if (requiredCodFee > 0 && order.codFeePayment?.status === "pending") {
+  if (requiredCodFee > 0 && order.codFeePayment?.status !== "paid") {
     throw new Error("Cannot collect delivery balance because the upfront COD fee has not been paid");
   }
 

@@ -4,7 +4,6 @@ import {
   Briefcase,
   MapPin,
   User,
-  Truck,
   Plus,
   Trash2,
   Edit3,
@@ -15,7 +14,6 @@ import {
 import { useNavigate, useLocation } from "react-router-dom";
 import api from "../api/axios";
 import toast from "react-hot-toast";
-import { checkPincodeServiceability } from "../api/shiprocketApi";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 
@@ -62,10 +60,6 @@ const Checkout = () => {
   const [otpSubmitting, setOtpSubmitting] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [otpError, setOtpError] = useState("");
-
-  // Shiprocket pincode serviceability
-  const [serviceability, setServiceability] = useState(null);
-  const [checkingPincode, setCheckingPincode] = useState(false);
 
   const formatLocal10Phone = (raw) => {
     let digits = String(raw || "").replace(/\D/g, "");
@@ -128,38 +122,7 @@ const Checkout = () => {
     }
   }, [user?._id]);
 
-  // Active pincode for live Shiprocket serviceability check
   const selectedAddressObj = savedAddresses.find((a) => a._id === selectedAddressId) || null;
-  const activePincode =
-    user && !showAddressForm && selectedAddressObj
-      ? selectedAddressObj.pincode
-      : form.pincode;
-
-  useEffect(() => {
-    const cleanPin = String(activePincode || "").trim();
-    if (!/^\d{6}$/.test(cleanPin)) {
-      setServiceability(null);
-      return;
-    }
-
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        setCheckingPincode(true);
-        const { data } = await checkPincodeServiceability({ pincode: cleanPin });
-        if (!cancelled) setServiceability(data);
-      } catch {
-        if (!cancelled) setServiceability(null);
-      } finally {
-        if (!cancelled) setCheckingPincode(false);
-      }
-    }, 350);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [activePincode]);
 
   /* ================= FORM HANDLING ================= */
   const handleChange = (e) => {
@@ -236,12 +199,6 @@ const Checkout = () => {
 
     if (mode === "with_address") {
       if (!validateAddressForm()) return;
-      if (serviceability && serviceability.serviceable === false) {
-        toast.error(
-          `Delivery is not available to PIN code ${form.pincode}. Please use a different address.`
-        );
-        return;
-      }
     } else {
       if (!/^\d{10}$/.test(form.phone)) {
         setErrors((prev) => ({
@@ -328,12 +285,6 @@ const Checkout = () => {
   /* ================= AUTHENTICATED ADDRESS ACTIONS ================= */
   const handleSaveAuthenticatedAddress = async () => {
     if (!validateAddressForm()) return;
-    if (serviceability && serviceability.serviceable === false) {
-      toast.error(
-        `Delivery is not available to PIN code ${form.pincode}. Please use a different address.`
-      );
-      return;
-    }
 
     try {
       setLoading(true);
@@ -417,12 +368,6 @@ const Checkout = () => {
   const handleContinueAuthenticated = async () => {
     if (showAddressForm) {
       if (!validateAddressForm()) return;
-      if (serviceability && serviceability.serviceable === false) {
-        toast.error(
-          `Delivery is not available to PIN code ${form.pincode}. Please use a different address.`
-        );
-        return;
-      }
       try {
         setLoading(true);
         const payload = buildAddressPayload();
@@ -440,12 +385,6 @@ const Checkout = () => {
 
     if (!selectedAddressObj) {
       toast.error("Please select or add a delivery address");
-      return;
-    }
-    if (serviceability && serviceability.serviceable === false) {
-      toast.error(
-        `Delivery is not available to PIN code ${selectedAddressObj.pincode}. Please choose another address.`
-      );
       return;
     }
     navigateToPayWithAddress(selectedAddressObj);
@@ -773,70 +712,6 @@ const Checkout = () => {
                 )}
               </div>
             </>
-          )}
-
-          {/* LIVE SHIPROCKET PINCODE SERVICEABILITY BANNER */}
-          {(checkingPincode || serviceability) && (
-            <div
-              style={{
-                marginTop: 10,
-                marginBottom: 14,
-                padding: "12px 14px",
-                borderRadius: 10,
-                background: checkingPincode
-                  ? "#2b2b2b"
-                  : serviceability?.serviceable
-                  ? "rgba(34, 197, 94, 0.12)"
-                  : "rgba(239, 68, 68, 0.12)",
-                border: `1px solid ${
-                  checkingPincode
-                    ? "#555"
-                    : serviceability?.serviceable
-                    ? "rgba(34, 197, 94, 0.45)"
-                    : "rgba(239, 68, 68, 0.45)"
-                }`,
-                fontSize: 13,
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-              }}
-            >
-              <Truck size={18} color="#ffeb00" />
-              {checkingPincode ? (
-                <span style={{ color: "#d1d5db" }}>
-                  Checking delivery availability for {activePincode}...
-                </span>
-              ) : serviceability?.serviceable ? (
-                <div>
-                  <div style={{ color: "#4ade80", fontWeight: 600 }}>
-                    Delivery available to {serviceability.deliveryPincode}
-                    {serviceability.estimatedDeliveryDate
-                      ? ` · Est. arrival: ${serviceability.estimatedDeliveryDate}`
-                      : ""}
-                  </div>
-                  <div style={{ color: "#cbd5e1", fontSize: 12, marginTop: 2 }}>
-                    {serviceability.rateSource === "shiprocket"
-                      ? `Live courier rates starting at ₹${Number(
-                          serviceability.shippingCharge
-                        ).toFixed(2)}`
-                      : Number(serviceability.shippingCharge) > 0
-                      ? `Standard shipping: ₹${Number(
-                          serviceability.shippingCharge
-                        ).toFixed(2)}`
-                      : "Free shipping available"}
-                    {" · "}
-                    {serviceability.codAvailable
-                      ? "COD & Online Payment available"
-                      : "Online Payment available"}
-                  </div>
-                </div>
-              ) : (
-                <div style={{ color: "#f87171", fontWeight: 600 }}>
-                  Sorry, PIN code {serviceability?.deliveryPincode} is currently not serviceable by
-                  our courier partners.
-                </div>
-              )}
-            </div>
           )}
 
           {/* INLINE WHATSAPP OTP VERIFICATION PANEL FOR GUESTS */}

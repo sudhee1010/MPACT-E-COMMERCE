@@ -14,10 +14,10 @@ import { cancelShiprocketShipment } from "../services/shiprocketService.js";
 import { recordDeliveryCollection } from "../utils/codPaymentService.js";
 
 
-// ✅ Admin: Get all orders
+// ✅ Admin: Get all confirmed orders (exclude unverified/abandoned "initiated" drafts)
 export const getAllOrders = async (req, res) => {
   try {
-    const orders = await Order.find()
+    const orders = await Order.find({ orderStatus: { $ne: "initiated" } })
       .populate("user", "name email")
       .sort({ createdAt: -1 });
 

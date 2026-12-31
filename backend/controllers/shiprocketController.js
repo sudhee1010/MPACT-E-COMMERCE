@@ -180,22 +180,16 @@ export const getServiceability = async (req, res) => {
       ...dims,
     });
 
-    const best = result.recommendedCourier || result.cheapestCourier;
-    const shippingCharge = storeSettings.shippingChargeEnabled
-      ? storeSettings.useDynamicShiprocketRates && best
-        ? best.freightCharge
-        : flatRate
-      : 0;
+    const best = result.cheapestCourier || result.recommendedCourier;
+    const useLiveRate = Boolean(storeSettings.useDynamicShiprocketRates && best);
+    const shippingCharge = useLiveRate ? best.freightCharge : flatRate;
 
     return res.json({
       configured: true,
       serviceable: result.serviceable,
       deliveryPincode: cleanPincode,
       pickupPincode: result.pickupPincode,
-      rateSource:
-        storeSettings.shippingChargeEnabled && storeSettings.useDynamicShiprocketRates && best
-          ? "shiprocket"
-          : "flat",
+      rateSource: useLiveRate ? "shiprocket" : "flat",
       shippingCharge,
       codAvailable:
         Boolean(storeSettings.codEnabled) &&

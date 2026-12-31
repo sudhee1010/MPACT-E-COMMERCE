@@ -155,24 +155,39 @@ test("serviceability normalizes couriers and dynamic rate resolver picks selecte
   assert.equal(result.cheapestCourier.courierCompanyId, 11);
   assert.equal(result.fastestCourier.courierCompanyId, 22);
 
-  // Dynamic shipping rate picks recommended courier by default
+  // Dynamic shipping rate picks the lowest-rate (cheapest) courier by default
   const defaultRate = await resolveShippingRate({
     deliveryPincode: "560001",
     orderItems: [],
     cod: false,
   });
   assert.equal(defaultRate.rateSource, "shiprocket");
-  assert.equal(defaultRate.shippingCharge, 89);
+  assert.equal(defaultRate.shippingCharge, 55);
+  assert.equal(defaultRate.courier.courierName, "Delhivery Surface");
 
-  // Picking specific courier returns that courier's exact freight charge
+  // Even if flat shippingChargeEnabled is OFF, dynamic Shiprocket rates STILL work when useDynamicShiprocketRates is ON
+  await StoreSettings.findOneAndUpdate(
+    { key: "default" },
+    { shippingChargeEnabled: false, useDynamicShiprocketRates: true },
+    { upsert: true }
+  );
+  const dynamicWithFlatOff = await resolveShippingRate({
+    deliveryPincode: "560001",
+    orderItems: [],
+    cod: false,
+  });
+  assert.equal(dynamicWithFlatOff.rateSource, "shiprocket");
+  assert.equal(dynamicWithFlatOff.shippingCharge, 55);
+
+  // Picking a specific courier returns that courier's exact freight charge
   const chosenRate = await resolveShippingRate({
     deliveryPincode: "560001",
     orderItems: [],
     cod: false,
-    selectedCourierId: 11,
+    selectedCourierId: 22,
   });
-  assert.equal(chosenRate.shippingCharge, 55);
-  assert.equal(chosenRate.courier.courierName, "Delhivery Surface");
+  assert.equal(chosenRate.shippingCharge, 89);
+  assert.equal(chosenRate.courier.courierName, "BlueDart Air");
 
   // Token was cached across all three API calls
   assert.equal(loginCalls, 1);
