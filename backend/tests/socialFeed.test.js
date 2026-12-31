@@ -7,6 +7,7 @@ import {
   mergeSocialFeeds,
   clearSocialFeedCache,
 } from "../utils/socialFeedService.js";
+import { parseExternalVideoLink } from "../utils/videoLinkParser.js";
 
 test("parseYouTubeRssXml extracts video IDs, titles, thumbnails, and Shorts links", () => {
   const sampleXml = `
@@ -127,4 +128,39 @@ test("mergeSocialFeeds interleaves YouTube Shorts and Instagram Reels newest-fir
     merged.map((x) => x._id),
     ["yt_2", "ig_1", "yt_1", "ig_2"]
   );
+});
+
+test("parseExternalVideoLink normalizes YouTube Shorts, Instagram Reels, TikTok, Vimeo, Facebook, and direct MP4 URLs", () => {
+  const ytShort = parseExternalVideoLink("https://www.youtube.com/shorts/abc123XYZ?feature=share");
+  assert.equal(ytShort.platform, "youtube");
+  assert.equal(ytShort.embedUrl, "https://www.youtube.com/embed/abc123XYZ?autoplay=1&playsinline=1&rel=0");
+  assert.equal(ytShort.watchUrl, "https://www.youtube.com/shorts/abc123XYZ");
+  assert.equal(ytShort.thumbnailUrl, "https://i.ytimg.com/vi/abc123XYZ/hqdefault.jpg");
+
+  const igReel = parseExternalVideoLink("https://www.instagram.com/reel/C8AbCdEf123/?igsh=xyz");
+  assert.equal(igReel.platform, "instagram");
+  assert.equal(igReel.embedUrl, "https://www.instagram.com/reel/C8AbCdEf123/embed/");
+  assert.equal(igReel.watchUrl, "https://www.instagram.com/reel/C8AbCdEf123/");
+
+  const tiktok = parseExternalVideoLink("https://www.tiktok.com/@mpact/video/7345678901234567890");
+  assert.equal(tiktok.platform, "tiktok");
+  assert.equal(tiktok.embedUrl, "https://www.tiktok.com/embed/v2/7345678901234567890");
+
+  const vimeo = parseExternalVideoLink("https://vimeo.com/123456789");
+  assert.equal(vimeo.platform, "vimeo");
+  assert.equal(vimeo.embedUrl, "https://player.vimeo.com/video/123456789?autoplay=1");
+
+  const fb = parseExternalVideoLink("https://www.facebook.com/reel/987654321");
+  assert.equal(fb.platform, "facebook");
+  assert.ok(fb.embedUrl.includes("facebook.com/plugins/video.php"));
+
+  const direct = parseExternalVideoLink("https://cdn.mpact.fit/videos/promo.mp4");
+  assert.equal(direct.platform, "direct");
+  assert.equal(direct.videoUrl, "https://cdn.mpact.fit/videos/promo.mp4");
+
+  const invalid = parseExternalVideoLink("javascript:alert(1)");
+  assert.ok(invalid.error);
+
+  const unsupported = parseExternalVideoLink("https://example.com/not-a-video");
+  assert.ok(unsupported.error);
 });

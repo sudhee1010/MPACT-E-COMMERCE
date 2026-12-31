@@ -932,6 +932,19 @@ export default function VideoShowcaseSection() {
           -webkit-playsinline: true;
         }
 
+        .s3-embed-preview {
+          width: 100%;
+          height: 100%;
+          border: none;
+          pointer-events: none;
+          background: #0d0d0d;
+          display: block;
+        }
+
+        .s3-badge-dot.social {
+          background: #ffd500;
+        }
+
         .vmodal-ext-link {
           display: inline-block;
           margin-top: 12px;
@@ -1080,11 +1093,26 @@ export default function VideoShowcaseSection() {
               <span className="sf-bg-line right">talking</span>
             </div>
 
-            {/* Social (YouTube Shorts & Instagram Reels) + API video fan cards */}
+            {/* Social (YouTube Shorts, Instagram Reels, TikTok, Vimeo, Facebook) + Uploaded video fan cards */}
             {dispVids.map((v, i) => {
-              const isYouTube = v.platform === "youtube";
-              const isInstagram = v.platform === "instagram";
+              const platform = v.platform || "upload";
+              const isYouTube = platform === "youtube";
+              const isInstagram = platform === "instagram";
+              const isExternalEmbed = Boolean(v.embedUrl) && !v.videoUrl;
               const hasDirectVideo = Boolean(v.videoUrl);
+
+              const badgeLabel =
+                platform === "youtube"
+                  ? "YT Short"
+                  : platform === "instagram"
+                  ? "Reel"
+                  : platform === "tiktok"
+                  ? "TikTok"
+                  : platform === "vimeo"
+                  ? "Vimeo"
+                  : platform === "facebook"
+                  ? "FB Reel"
+                  : "";
 
               return (
                 <div
@@ -1093,7 +1121,7 @@ export default function VideoShowcaseSection() {
                   className="s3-card"
                   onClick={() =>
                     setModal({
-                      platform: v.platform || "upload",
+                      platform,
                       src: v.videoUrl || "",
                       embedUrl: v.embedUrl || "",
                       watchUrl: v.watchUrl || "",
@@ -1101,38 +1129,26 @@ export default function VideoShowcaseSection() {
                       title: v.title || "MPACT Video",
                     })
                   }
-                  /* Hover-to-play only on non-touch screens for video elements */
+                  /* Hover-to-play only on non-touch screens for direct video elements */
                   onMouseEnter={() =>
-                    !mobile && !isYouTube && videoRefs.current[i]?.play().catch(() => {})
+                    !mobile && hasDirectVideo && videoRefs.current[i]?.play().catch(() => {})
                   }
                   onMouseLeave={() =>
-                    !mobile && !isYouTube && videoRefs.current[i]?.pause()
+                    !mobile && hasDirectVideo && videoRefs.current[i]?.pause()
                   }
                 >
-                  {isYouTube && (
+                  {badgeLabel && (
                     <span className="s3-badge">
-                      <span className="s3-badge-dot yt" />
-                      YT Short
-                    </span>
-                  )}
-                  {isInstagram && (
-                    <span className="s3-badge">
-                      <span className="s3-badge-dot ig" />
-                      Reel
+                      <span
+                        className={`s3-badge-dot ${
+                          isYouTube ? "yt" : isInstagram ? "ig" : "social"
+                        }`}
+                      />
+                      {badgeLabel}
                     </span>
                   )}
 
-                  {isYouTube || !hasDirectVideo ? (
-                    <>
-                      <img
-                        src={v.thumbnailUrl}
-                        alt={v.title || "MPACT Short"}
-                        className="s3-thumb"
-                        loading="lazy"
-                      />
-                      <span className="s3-play-pill" aria-hidden="true">▶</span>
-                    </>
-                  ) : (
+                  {hasDirectVideo ? (
                     <video
                       ref={(el) => (videoRefs.current[i] = el)}
                       src={v.videoUrl}
@@ -1144,6 +1160,41 @@ export default function VideoShowcaseSection() {
                       autoPlay={iosDevice || androidDev}
                       loop={iosDevice || androidDev}
                     />
+                  ) : v.thumbnailUrl ? (
+                    <>
+                      <img
+                        src={v.thumbnailUrl}
+                        alt={v.title || "MPACT Video"}
+                        className="s3-thumb"
+                        loading="lazy"
+                      />
+                      <span className="s3-play-pill" aria-hidden="true">▶</span>
+                    </>
+                  ) : isExternalEmbed ? (
+                    <>
+                      <iframe
+                        src={v.embedUrl}
+                        title={v.title || "MPACT Social Video"}
+                        className="s3-embed-preview"
+                        scrolling="no"
+                        loading="lazy"
+                        allow="encrypted-media; picture-in-picture"
+                      />
+                      <span className="s3-play-pill" aria-hidden="true">▶</span>
+                    </>
+                  ) : (
+                    <div
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        background: "linear-gradient(135deg, #1a1a1a, #000)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <span className="s3-play-pill" aria-hidden="true">▶</span>
+                    </div>
                   )}
                 </div>
               );
@@ -1196,10 +1247,10 @@ export default function VideoShowcaseSection() {
             >
               ×
             </button>
-            {modal.platform === "youtube" && modal.embedUrl ? (
+            {modal.embedUrl ? (
               <iframe
                 src={modal.embedUrl}
-                title={modal.title || "YouTube Short"}
+                title={modal.title || "MPACT Video"}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
               />
@@ -1234,7 +1285,15 @@ export default function VideoShowcaseSection() {
                 >
                   {modal.platform === "youtube"
                     ? "Watch on YouTube"
-                    : "View on Instagram"}
+                    : modal.platform === "instagram"
+                    ? "View on Instagram"
+                    : modal.platform === "tiktok"
+                    ? "Watch on TikTok"
+                    : modal.platform === "vimeo"
+                    ? "Watch on Vimeo"
+                    : modal.platform === "facebook"
+                    ? "Watch on Facebook"
+                    : "Open Video"}
                 </a>
               </div>
             )}

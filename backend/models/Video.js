@@ -4,27 +4,46 @@ const videoSchema = new mongoose.Schema(
   {
     title: {
       type: String,
-      trim: true
+      trim: true,
+      default: "",
     },
     description: {
-      type: String
+      type: String,
+      default: "",
+    },
+    platform: {
+      type: String,
+      enum: ["upload", "youtube", "instagram", "tiktok", "vimeo", "facebook", "direct"],
+      default: "upload",
     },
     videoUrl: {
       type: String,
-      required: true
+      default: "",
+    },
+    embedUrl: {
+      type: String,
+      default: "",
+    },
+    watchUrl: {
+      type: String,
+      default: "",
+    },
+    thumbnailUrl: {
+      type: String,
+      default: "",
     },
     public_id: {
       type: String,
-      required: true
+      default: "",
     },
     isActive: {
       type: Boolean,
-      default: true
+      default: true,
     },
     order: {
       type: Number,
-      default: 0
-    }
+      default: 0,
+    },
   },
   { timestamps: true }
 );

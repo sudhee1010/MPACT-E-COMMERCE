@@ -4,7 +4,7 @@ import {
   getVideos,
   getSocialVideos,
   toggleVideoStatus,
-  deleteVideo
+  deleteVideo,
 } from "../controllers/videoController.js";
 
 import upload from "../middlewares/uploadVideo.js";
@@ -17,9 +17,9 @@ const router = express.Router();
 router.get("/social-feed", getSocialVideos);
 router.get("/", getVideos);
 
-// Admin
-router.post("/", upload.single("video"),protect,isAdmin, uploadVideo);
-router.put("/:id/toggle",protect,isAdmin, toggleVideoStatus);
-router.delete("/:id",protect,isAdmin, deleteVideo);
+// Admin (accepts either multipart video upload OR JSON videoLink)
+router.post("/", protect, isAdmin, upload.single("video"), uploadVideo);
+router.put("/:id/toggle", protect, isAdmin, toggleVideoStatus);
+router.delete("/:id", protect, isAdmin, deleteVideo);
 
 export default router;

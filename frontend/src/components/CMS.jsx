@@ -1641,8 +1641,11 @@ export default function CMS() {
   const [videoSaving, setVideoSaving] = useState(false);
 
   const [videoForm, setVideoForm] = useState({
+    sourceType: "upload", // "upload" | "link"
     title: "",
     description: "",
+    videoLink: "",
+    thumbnailUrl: "",
     videoFile: null,
     videoPreview: ""
   });
@@ -2162,32 +2165,57 @@ export default function CMS() {
 
 
   const handleUploadVideo = async () => {
-    if (!videoForm.videoFile) {
-      toast.error("Please select a video");
+    const isLinkMode = videoForm.sourceType === "link";
+
+    if (isLinkMode) {
+      if (!videoForm.videoLink.trim()) {
+        toast.error("Please enter a YouTube Shorts, Instagram Reels, or video URL");
+        return;
+      }
+      if (!/^https?:\/\//i.test(videoForm.videoLink.trim())) {
+        toast.error("Video link must start with http:// or https://");
+        return;
+      }
+    } else if (!videoForm.videoFile) {
+      toast.error("Please select a video file or switch to Video Link");
       return;
     }
 
     try {
       setVideoSaving(true);
 
-      const formData = new FormData();
-      formData.append("title", videoForm.title);
-      formData.append("description", videoForm.description);
-      formData.append("video", videoForm.videoFile);
+      if (isLinkMode) {
+        await api.post("/api/videos", {
+          title: videoForm.title.trim(),
+          description: videoForm.description.trim(),
+          videoLink: videoForm.videoLink.trim(),
+          thumbnailUrl: videoForm.thumbnailUrl.trim(),
+        });
+        toast.success("Video link added");
+      } else {
+        const formData = new FormData();
+        formData.append("title", videoForm.title);
+        formData.append("description", videoForm.description);
+        formData.append("video", videoForm.videoFile);
 
-      await api.post("/api/videos", formData);
+        await api.post("/api/videos", formData);
+        toast.success("Video uploaded");
+      }
 
-      toast.success("Video uploaded");
       setVideoForm({
+        sourceType: "upload",
         title: "",
         description: "",
+        videoLink: "",
+        thumbnailUrl: "",
         videoFile: null,
         videoPreview: ""
       });
+      setIsHomeVideosDialogOpen(false);
       fetchVideos();
 
-    } catch {
-      toast.error("Upload failed");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to save video");
     } finally {
       setVideoSaving(false);
     }
@@ -3070,51 +3098,123 @@ export default function CMS() {
             <Dialog open={isHomeVideosDialogOpen} onOpenChange={setIsHomeVideosDialogOpen}>
               <DialogTrigger asChild>
                 <Button className="bg-blue-600 hover:bg-blue-700">
-                  + Upload Video
+                  + Add / Upload Video
                 </Button>
               </DialogTrigger>
 
               <DialogContent className="bg-[#2a2a2a] border-gray-700 text-white max-w-xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
-                  <DialogTitle>Upload Video</DialogTitle>
+                  <DialogTitle>Add Home Video</DialogTitle>
                 </DialogHeader>
 
                 <div className="space-y-4 py-4">
+                  {/* Source Type Switcher */}
+                  <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#1a1a1a] border border-gray-700">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVideoForm((prev) => ({ ...prev, sourceType: "upload" }))
+                      }
+                      className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                        videoForm.sourceType === "upload"
+                          ? "bg-yellow-400 text-black"
+                          : "text-gray-300 hover:text-white"
+                      }`}
+                    >
+                      Upload Video File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVideoForm((prev) => ({ ...prev, sourceType: "link" }))
+                      }
+                      className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                        videoForm.sourceType === "link"
+                          ? "bg-yellow-400 text-black"
+                          : "text-gray-300 hover:text-white"
+                      }`}
+                    >
+                      Paste Video Link
+                    </button>
+                  </div>
 
-                  {videoForm.videoPreview && (
-                    <video
-                      src={videoForm.videoPreview}
-                      className="w-full h-56 object-cover rounded"
-                      controls
-                    />
+                  {videoForm.sourceType === "link" ? (
+                    <div className="space-y-3">
+                      <div>
+                        <Label className="text-gray-300 text-xs mb-1 block">
+                          Video Link (YouTube Shorts, Instagram Reels, TikTok, Vimeo, Facebook, or .mp4)
+                        </Label>
+                        <Input
+                          type="url"
+                          value={videoForm.videoLink}
+                          onChange={(e) =>
+                            setVideoForm({ ...videoForm, videoLink: e.target.value })
+                          }
+                          placeholder="https://www.youtube.com/shorts/... or https://www.instagram.com/reel/..."
+                          className="bg-[#1a1a1a] border-gray-700 text-white"
+                        />
+                        <p className="text-[11px] text-gray-400 mt-1">
+                          Supports YouTube Shorts, YouTube, Instagram Reels/Posts, TikTok, Vimeo, Facebook Reels, and direct .mp4/.webm links.
+                        </p>
+                      </div>
+
+                      <div>
+                        <Label className="text-gray-300 text-xs mb-1 block">
+                          Custom Cover Thumbnail URL (Optional)
+                        </Label>
+                        <Input
+                          type="url"
+                          value={videoForm.thumbnailUrl}
+                          onChange={(e) =>
+                            setVideoForm({ ...videoForm, thumbnailUrl: e.target.value })
+                          }
+                          placeholder="https://... (auto-detected for YouTube)"
+                          className="bg-[#1a1a1a] border-gray-700 text-white"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {videoForm.videoPreview && (
+                        <video
+                          src={videoForm.videoPreview}
+                          className="w-full h-56 object-cover rounded"
+                          controls
+                        />
+                      )}
+
+                      <input
+                        className='cursor-pointer'
+                        type="file"
+                        accept="video/*"
+                        onChange={(e) => {
+                          const file = e.target.files[0];
+                          if (!file) return;
+
+                          const reader = new FileReader();
+                          reader.onloadend = () => {
+                            setVideoForm({
+                              ...videoForm,
+                              videoFile: file,
+                              videoPreview: reader.result
+                            });
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </div>
                   )}
-
-                  <input
-                    className='cursor-pointer'
-                    type="file"
-                    accept="video/*"
-                    onChange={(e) => {
-                      const file = e.target.files[0];
-                      if (!file) return;
-
-                      const reader = new FileReader();
-                      reader.onloadend = () => {
-                        setVideoForm({
-                          ...videoForm,
-                          videoFile: file,
-                          videoPreview: reader.result
-                        });
-                      };
-                      reader.readAsDataURL(file);
-                    }}
-                  />
 
                   <Button
                     disabled={videoSaving}
                     onClick={handleUploadVideo}
-                    className="w-full bg-blue-600"
+                    className="w-full bg-blue-600 hover:bg-blue-700"
                   >
-                    {videoSaving ? "Uploading..." : "Upload Video"}
+                    {videoSaving
+                      ? "Saving..."
+                      : videoForm.sourceType === "link"
+                      ? "Add Video Link"
+                      : "Upload Video"}
                   </Button>
 
                 </div>
@@ -3136,11 +3236,40 @@ export default function CMS() {
                   key={video._id}
                   className="bg-[#2a2a2a] rounded-xl border border-gray-700 overflow-hidden relative"
                 >
-                  <video
-                    src={video.videoUrl}
-                    className="h-48 w-full object-cover"
-                    controls
-                  />
+                  {video.videoUrl ? (
+                    <video
+                      src={video.videoUrl}
+                      className="h-48 w-full object-cover"
+                      controls
+                    />
+                  ) : video.thumbnailUrl ? (
+                    <img
+                      src={video.thumbnailUrl}
+                      alt={video.title || "Video thumbnail"}
+                      className="h-48 w-full object-cover"
+                    />
+                  ) : video.embedUrl ? (
+                    <iframe
+                      src={video.embedUrl}
+                      title={video.title || "Embedded video"}
+                      className="h-48 w-full border-0 bg-black"
+                      allow="encrypted-media; picture-in-picture"
+                    />
+                  ) : (
+                    <div className="h-48 w-full bg-black flex items-center justify-center text-gray-400 text-xs">
+                      External Video Link
+                    </div>
+                  )}
+
+                  {video.platform && video.platform !== "upload" && (
+                    <span className="absolute top-2 left-2 bg-black/80 border border-yellow-400/50 text-yellow-400 text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full">
+                      {video.platform === "youtube"
+                        ? "YouTube"
+                        : video.platform === "instagram"
+                        ? "Instagram"
+                        : video.platform}
+                    </span>
+                  )}
 
                   <button
                     onClick={() => handleDeleteVideoCMS(video._id)}
@@ -3148,6 +3277,24 @@ export default function CMS() {
                   >
                     <Trash2 size={16} className="text-white" />
                   </button>
+
+                  {(video.title || video.watchUrl) && (
+                    <div className="px-4 pt-3 flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-gray-200 truncate">
+                        {video.title || video.watchUrl}
+                      </p>
+                      {video.watchUrl && (
+                        <a
+                          href={video.watchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-yellow-400 hover:underline shrink-0"
+                        >
+                          Open
+                        </a>
+                      )}
+                    </div>
+                  )}
 
                   <div className="p-4 flex items-center justify-between">
 

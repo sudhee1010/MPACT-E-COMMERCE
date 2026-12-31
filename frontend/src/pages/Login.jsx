@@ -7,12 +7,14 @@ import { useAuth } from "../context/AuthContext";
 
 const styles = {
   container: {
-    minHeight: "100vh",
+    minHeight:
+      "calc(100dvh - var(--navbar-height, 92px) - var(--promo-offset, 0px) - var(--safe-top, 0px))",
     backgroundColor: "#404040",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     padding: "1rem",
+    boxSizing: "border-box",
     position: "relative",
   },
   wrapper: {
@@ -26,7 +28,7 @@ const styles = {
     color: "white",
     fontSize: "0.875rem",
     textDecoration: "none",
-    marginBottom: "1rem",
+    marginBottom: "0.75rem",
     cursor: "pointer",
   },
   loginBox: {
@@ -34,7 +36,8 @@ const styles = {
     border: "2px solid #ffeb00",
     borderRadius: "0.75rem",
     backgroundColor: "#262626",
-    padding: "2.5rem 2rem",
+    padding: "2rem 1.75rem",
+    boxSizing: "border-box",
   },
   header: {
     textAlign: "center",
@@ -292,6 +295,11 @@ export default function LoginPage() {
           caret-color: #ffffff !important;
           transition: background-color 5000s ease-in-out 0s;
         }
+        @media (max-width: 480px) {
+          .mpact-login-box {
+            padding: 1.5rem 1.25rem !important;
+          }
+        }
       `}</style>
       <div style={styles.wrapper}>
         <Link to="/" style={styles.backLink}>
@@ -299,18 +307,18 @@ export default function LoginPage() {
           <span>Back to Home</span>
         </Link>
 
-        <div style={styles.loginBox}>
+        <div style={styles.loginBox} className="mpact-login-box">
           <div style={styles.header}>
             <div style={styles.badge}>
               <ShieldCheck size={14} />
-              <span>Passwordless WhatsApp Verification</span>
+              <span>WhatsApp Verification</span>
             </div>
             <h1 style={styles.title}>
               {step === "phone" ? "WELCOME TO MPACT" : "VERIFY WHATSAPP OTP"}
             </h1>
             <p style={styles.subtitle}>
               {step === "phone"
-                ? "Enter your WhatsApp mobile number to sign in or automatically create your account."
+                ? "Enter your WhatsApp mobile number to sign in or create your account."
                 : `Enter the 6-digit code sent on WhatsApp to +91 ${phone}`}
             </p>
           </div>
@@ -352,11 +360,6 @@ export default function LoginPage() {
               >
                 {submitting ? "SENDING OTP..." : "SEND WHATSAPP OTP"}
               </button>
-
-              <p style={styles.helperNote}>
-                No password required. Existing customers access their saved addresses and order
-                history; new customers are registered automatically after OTP verification.
-              </p>
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp}>
