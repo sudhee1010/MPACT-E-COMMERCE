@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Download, TrendingUp, TrendingDown, FileText, Upload } from 'lucide-react';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import api from '../../src/services/api';
+import { AdminPagination } from './ui/AdminPagination';
 
 export function Reports() {
   const [showUpload, setShowUpload] = useState(false);
@@ -15,6 +16,8 @@ export function Reports() {
   });
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
   const fileInputRef = useRef(null);
 
   // Fetch reports data
@@ -487,7 +490,13 @@ export function Reports() {
                   </tr>
                 </thead>
                 <tbody>
-                  {salesData.map((item, index) => {
+                  {salesData
+                    .slice(
+                      (currentPage - 1) * itemsPerPage,
+                      currentPage * itemsPerPage
+                    )
+                    .map((item, localIndex) => {
+                    const index = (currentPage - 1) * itemsPerPage + localIndex;
                     const growth = calculateGrowthPercentage(index);
                     return (
                       <tr key={item.month || index} style={{ borderBottom: '1px solid #111827' }}>
@@ -521,6 +530,16 @@ export function Reports() {
                   })}
                 </tbody>
               </table>
+            </div>
+            <div className="px-4 pb-4">
+              <AdminPagination
+                currentPage={currentPage}
+                totalItems={salesData.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                onItemsPerPageChange={setItemsPerPage}
+                itemLabel="months"
+              />
             </div>
           </div>
         </>

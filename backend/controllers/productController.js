@@ -2,6 +2,57 @@ import Product from "../models/Product.js";
 import Category from "../models/Category.js";
 import { deleteFromCloudflare } from "../config/cloudflare.js";
 
+const parseOptionalMetric = (raw, { fieldName, min }) => {
+  if (raw === undefined) return { provided: false, value: undefined };
+  if (raw === null || String(raw).trim() === "") {
+    return { provided: true, value: null };
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < min) {
+    return {
+      provided: true,
+      error: `${fieldName} must be a number of at least ${min}`,
+    };
+  }
+  return { provided: true, value: num };
+};
+
+const parseProductShippingFields = (body = {}) => {
+  const result = { hasWeight: false, weight: null, hasDimensions: false, dimensions: {} };
+
+  const weightParsed = parseOptionalMetric(body.weight, {
+    fieldName: "Weight (kg)",
+    min: 0.05,
+  });
+  if (weightParsed.error) return { error: weightParsed.error };
+  if (weightParsed.provided) {
+    result.hasWeight = true;
+    result.weight = weightParsed.value;
+  }
+
+  const rawDims = body.dimensions && typeof body.dimensions === "object" ? body.dimensions : {};
+  const dimInputs = {
+    length: rawDims.length !== undefined ? rawDims.length : body.length,
+    breadth: rawDims.breadth !== undefined ? rawDims.breadth : body.breadth,
+    height: rawDims.height !== undefined ? rawDims.height : body.height,
+  };
+
+  for (const key of ["length", "breadth", "height"]) {
+    const label = key.charAt(0).toUpperCase() + key.slice(1);
+    const parsed = parseOptionalMetric(dimInputs[key], {
+      fieldName: `${label} (cm)`,
+      min: 1,
+    });
+    if (parsed.error) return { error: parsed.error };
+    if (parsed.provided) {
+      result.hasDimensions = true;
+      result.dimensions[key] = parsed.value;
+    }
+  }
+
+  return result;
+};
+
 
 export const getProducts = async (req, res) => {
   try {
@@ -174,6 +225,11 @@ export const createProduct = async (req, res) => {
       countInStock
     } = req.body;
 
+    const shippingFields = parseProductShippingFields(req.body);
+    if (shippingFields.error) {
+      return res.status(400).json({ message: shippingFields.error });
+    }
+
     const categoryExists = await Category.findOne({
       _id: category,
       isActive: true
@@ -196,7 +252,7 @@ export const createProduct = async (req, res) => {
         )
         : 0;
 
-    const product = await Product.create({
+    const createPayload = {
       name,
       description,
       highlights,
@@ -205,8 +261,16 @@ export const createProduct = async (req, res) => {
       price,
       discountPercent,
       images,
-      countInStock
-    });
+      countInStock,
+      weight: shippingFields.hasWeight ? shippingFields.weight : null,
+      dimensions: {
+        length: shippingFields.dimensions.length ?? null,
+        breadth: shippingFields.dimensions.breadth ?? null,
+        height: shippingFields.dimensions.height ?? null,
+      },
+    };
+
+    const product = await Product.create(createPayload);
 
     res.status(201).json(product);
   } catch (error) {
@@ -237,7 +301,33 @@ export const updateProduct = async (req, res) => {
       }
     }
 
-    Object.assign(product, req.body);
+    const shippingFields = parseProductShippingFields(req.body);
+    if (shippingFields.error) {
+      return res.status(400).json({ message: shippingFields.error });
+    }
+
+    const { weight: _w, dimensions: _d, length: _l, breadth: _b, height: _h, ...restBody } = req.body;
+    Object.assign(product, restBody);
+
+    if (shippingFields.hasWeight) {
+      product.weight = shippingFields.weight;
+    }
+    if (shippingFields.hasDimensions) {
+      product.dimensions = {
+        length:
+          shippingFields.dimensions.length !== undefined
+            ? shippingFields.dimensions.length
+            : product.dimensions?.length ?? null,
+        breadth:
+          shippingFields.dimensions.breadth !== undefined
+            ? shippingFields.dimensions.breadth
+            : product.dimensions?.breadth ?? null,
+        height:
+          shippingFields.dimensions.height !== undefined
+            ? shippingFields.dimensions.height
+            : product.dimensions?.height ?? null,
+      };
+    }
     if (
       req.body.originalPrice !== undefined ||
       req.body.price !== undefined

@@ -240,6 +240,7 @@ import React, { useState, useEffect } from "react";
 import api from "../api/axios";
 import toast from "react-hot-toast";
 import { Plus, Pencil, Trash2, Check, X, ToggleLeft, ToggleRight } from "lucide-react";
+import { AdminPagination } from "./ui/AdminPagination";
 
 export default function AdminTopOffer() {
   const [offers, setOffers] = useState([]);
@@ -256,6 +257,8 @@ export default function AdminTopOffer() {
   // DELETE MODAL STATE
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   const fetchOffers = async () => {
     try {
@@ -338,6 +341,11 @@ export default function AdminTopOffer() {
     }
   };
 
+  const paginatedOffers = offers.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#1a1a1a] to-[#0f0f0f] text-white p-6">
       <h1 className="text-2xl font-bold text-yellow-400 mb-6">Top Offer Bar Management</h1>
@@ -387,8 +395,9 @@ export default function AdminTopOffer() {
             No offers yet. Add your first one above.
           </div>
         ) : (
-          <div className="divide-y divide-gray-800">
-            {offers.map((offer) => (
+          <>
+            <div className="divide-y divide-gray-800">
+              {paginatedOffers.map((offer) => (
               <div key={offer._id} className="p-4 flex flex-col md:flex-row md:items-center gap-3">
                 {editingId === offer._id ? (
                   <>
@@ -461,8 +470,19 @@ export default function AdminTopOffer() {
                   </>
                 )}
               </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            <div className="px-4 pb-4">
+              <AdminPagination
+                currentPage={currentPage}
+                totalItems={offers.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                onItemsPerPageChange={setItemsPerPage}
+                itemLabel="offers"
+              />
+            </div>
+          </>
         )}
       </div>
 

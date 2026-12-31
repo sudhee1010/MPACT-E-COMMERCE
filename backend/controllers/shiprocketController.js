@@ -153,15 +153,25 @@ export const getServiceability = async (req, res) => {
       const product = await Product.findById(productId).select("price weight dimensions");
       if (product) {
         const quantity = Math.max(Number(qty) || 1, 1);
-        resolvedWeight = Math.max(
-          (product.weight || storeSettings.defaultPackageWeight || 0.5) * quantity,
-          0.1
-        );
+        const unitWeight =
+          Number.isFinite(Number(product.weight)) && Number(product.weight) > 0
+            ? Number(product.weight)
+            : storeSettings.defaultPackageWeight || 0.5;
+        resolvedWeight = Math.max(unitWeight * quantity, 0.05);
         resolvedValue = resolvedValue || product.price * quantity;
         dims = {
-          length: product.dimensions?.length || storeSettings.defaultPackageLength || 15,
-          breadth: product.dimensions?.breadth || storeSettings.defaultPackageBreadth || 15,
-          height: product.dimensions?.height || storeSettings.defaultPackageHeight || 10,
+          length:
+            Number(product.dimensions?.length) > 0
+              ? Number(product.dimensions.length)
+              : storeSettings.defaultPackageLength || 15,
+          breadth:
+            Number(product.dimensions?.breadth) > 0
+              ? Number(product.dimensions.breadth)
+              : storeSettings.defaultPackageBreadth || 15,
+          height:
+            Number(product.dimensions?.height) > 0
+              ? Number(product.dimensions.height)
+              : storeSettings.defaultPackageHeight || 10,
         };
       }
     }

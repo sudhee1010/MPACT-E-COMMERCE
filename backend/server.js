@@ -38,6 +38,7 @@ import subscriberRoutes from "./routes/subscriberRoutes.js";
 import topOfferRoutes from "./routes/topOfferRoutes.js";
 import storeSettingsRoutes from "./routes/storeSettingsRoutes.js";
 import shiprocketRoutes from "./routes/shiprocketRoutes.js";
+import fuelEarnShareRoutes from "./routes/fuelEarnShareRoutes.js";
 import { handleShiprocketWebhook } from "./controllers/shiprocketController.js";
 
 
@@ -125,6 +126,7 @@ app.use("/api/subscribe", subscriberRoutes);
 app.use("/api/topoffers", topOfferRoutes);
 app.use("/api/store-settings", storeSettingsRoutes);
 app.use("/api/shiprocket", shiprocketRoutes);
+app.use("/api/fuel-earn-share", fuelEarnShareRoutes);
 // Shiprocket rejects webhook URLs containing keywords like "shiprocket", "kartrocket", "sr", or "kr"
 app.post("/api/delivery/tracking-webhook", handleShiprocketWebhook);
 

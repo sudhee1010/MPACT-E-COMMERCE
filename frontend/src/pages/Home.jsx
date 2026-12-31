@@ -332,12 +332,11 @@ const MPACTLandingPage = () => {
   const [products, setProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [productError, setProductError] = useState(null);
-  const [showLoginModal, setShowLoginModal] = useState(false);
   const [cartMessage, setCartMessage] = useState("");
   const [heroSlides, setHeroSlides] = useState([]);
   const [loadingBanners, setLoadingBanners] = useState(true);
   const navigate = useNavigate();
-  const { user, loading } = useAuth();
+  const { loading } = useAuth();
 
   const heroRef = useRef(null);
   const motivationalRef = useRef(null);
@@ -418,7 +417,7 @@ const MPACTLandingPage = () => {
 
   const handleBuyNow = (product) => {
     if (loading) return;
-    if (!user) { setShowLoginModal(true); return; }
+    // Allow both guest and authenticated customers to go directly to checkout
     navigate("/checkout", {
       state: {
         directBuy: true,
@@ -544,33 +543,6 @@ const MPACTLandingPage = () => {
 
       {/* ── Footer ── */}
       <Footer />
-
-      {/* ── Login Modal ── */}
-      {showLoginModal && (
-        <div style={{
-          position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.7)",
-          display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000
-        }}>
-          <div style={{
-            backgroundColor: "#171717", padding: "2rem", borderRadius: "0.5rem",
-            textAlign: "center", width: "90%", maxWidth: "400px", border: "2px solid #facc15"
-          }}>
-            <h3 style={{ color: "#facc15", marginBottom: "1rem" }}>Login Required</h3>
-            <p style={{ color: "#d1d5db", marginBottom: "1.5rem" }}>Please login to purchase this product.</p>
-            <div style={{ display: "flex", gap: "1rem", justifyContent: "center" }}>
-              <button
-                onClick={() => navigate("/login")}
-                style={{ backgroundColor: "#facc15", color: "black", padding: "0.5rem 1.5rem", border: "none", borderRadius: "0.25rem", fontWeight: "bold", cursor: "pointer" }}>
-                Login
-              </button>
-              <button onClick={() => setShowLoginModal(false)}
-                style={{ backgroundColor: "transparent", color: "#facc15", padding: "0.5rem 1.5rem", border: "1px solid #facc15", borderRadius: "0.25rem", fontWeight: "bold", cursor: "pointer" }}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <FuelEarnShareFloat />
       <WhatsAppFloat />

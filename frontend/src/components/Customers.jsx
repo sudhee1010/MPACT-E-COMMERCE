@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Mail, Phone, MapPin, Ban, CheckCircle } from 'lucide-react';
 import { Input } from '../components/ui/Input';
+import { AdminPagination } from '../components/ui/AdminPagination';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 
@@ -10,6 +11,8 @@ export function Customers() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [banLoading, setBanLoading] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
   const { user } = useAuth();
 
   useEffect(() => {
@@ -126,6 +129,15 @@ export function Customers() {
     );
   });
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm]);
+
+  const paginatedCustomers = filteredCustomers.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -234,7 +246,7 @@ export function Customers() {
                   </td>
                 </tr>
               ) : (
-                filteredCustomers.map((customer) => (
+                paginatedCustomers.map((customer) => (
                   <tr
                     key={customer.id}
                     className={`border-b border-gray-800 hover:bg-gray-800/50 ${
@@ -342,6 +354,16 @@ export function Customers() {
               )}
             </tbody>
           </table>
+        </div>
+        <div className="px-4 pb-4">
+          <AdminPagination
+            currentPage={currentPage}
+            totalItems={filteredCustomers.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+            itemLabel="customers"
+          />
         </div>
       </div>
     </div>

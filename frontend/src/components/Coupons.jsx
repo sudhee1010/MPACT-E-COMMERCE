@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Plus, Edit, Trash2, Copy } from "lucide-react";
 import api from "../api/axios";
 import toast from "react-hot-toast";
+import { AdminPagination } from "./ui/AdminPagination";
 
 export function Coupons() {
   const [coupons, setCoupons] = useState([]);
@@ -17,6 +18,8 @@ export function Coupons() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [couponToDelete, setCouponToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   const [form, setForm] = useState({
     code: "",
@@ -142,6 +145,11 @@ export function Coupons() {
   }));
 };
 
+  const paginatedCoupons = coupons.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
+
   /* ================= UI ================= */
   return (
     <div className="p-6 text-white">
@@ -173,7 +181,14 @@ export function Coupons() {
           </thead>
 
           <tbody>
-            {coupons.map((c) => (
+            {paginatedCoupons.length === 0 ? (
+              <tr>
+                <td colSpan="7" className="py-8 text-center text-gray-400">
+                  No coupons found
+                </td>
+              </tr>
+            ) : (
+              paginatedCoupons.map((c) => (
               <tr
                 key={c._id}
                 className="border-b border-gray-800 hover:bg-gray-800/40 transition"
@@ -284,9 +299,20 @@ export function Coupons() {
                   />
                 </td>
               </tr>
-            ))}
+              ))
+            )}
           </tbody>
         </table>
+        <div className="px-4 pb-4">
+          <AdminPagination
+            currentPage={currentPage}
+            totalItems={coupons.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+            itemLabel="coupons"
+          />
+        </div>
       </div>
 
       {loading && (

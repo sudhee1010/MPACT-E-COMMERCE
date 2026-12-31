@@ -1326,6 +1326,7 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
 import api from "../services/api";
+import { AdminPagination } from "./ui/AdminPagination";
 
 export default function CarouselVideosAdmin() {
   const [videos, setVideos] = useState([]);
@@ -1342,6 +1343,8 @@ export default function CarouselVideosAdmin() {
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [selectedFile, setSelectedFile] = useState(null);
   const [allProductsLoaded, setAllProductsLoaded] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(9);
   const [formData, setFormData] = useState({
     videoUrl: "",
     productName: "",
@@ -2395,8 +2398,11 @@ export default function CarouselVideosAdmin() {
             </p>
           </div>
         ) : (
-          <div className="videos-grid">
-            {videos.map((video) => (
+          <>
+            <div className="videos-grid">
+              {videos
+                .slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)
+                .map((video) => (
               <div key={video._id} className="video-card">
                 <div className={`active-badge ${video.isActive ? 'active' : 'inactive'}`}>
                   {video.isActive ? 'ACTIVE' : 'INACTIVE'}
@@ -2472,8 +2478,18 @@ export default function CarouselVideosAdmin() {
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            <AdminPagination
+              currentPage={currentPage}
+              totalItems={videos.length}
+              itemsPerPage={itemsPerPage}
+              onPageChange={setCurrentPage}
+              onItemsPerPageChange={setItemsPerPage}
+              pageSizeOptions={[9, 18, 36]}
+              itemLabel="videos"
+            />
+          </>
         )}
 
         {/* Add/Edit Modal */}

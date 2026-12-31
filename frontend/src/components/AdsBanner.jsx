@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import api from "../api/axios";
 import toast from "react-hot-toast";
+import { AdminPagination } from "./ui/AdminPagination";
 import {
   Upload,
   X,
@@ -87,6 +88,8 @@ export function AdsBanner() {
   });
 
   const [saving, setSaving] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   // API Base URL
   // const PRODUCTS_API_URL = "https://mpact-e-backend.onrender.com/api/products";
@@ -663,8 +666,11 @@ export function AdsBanner() {
             </p>
           </div>
         ) : (
-          <div className="space-y-4">
-            {banners.map((banner, index) => (
+          <>
+            <div className="space-y-4">
+              {banners
+                .slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)
+                .map((banner, index) => (
               <div
                 key={banner._id || index}
                 className="bg-black/40 border border-gray-700 rounded-lg p-4 hover:border-yellow-400/40 transition"
@@ -731,8 +737,17 @@ export function AdsBanner() {
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            <AdminPagination
+              currentPage={currentPage}
+              totalItems={banners.length}
+              itemsPerPage={itemsPerPage}
+              onPageChange={setCurrentPage}
+              onItemsPerPageChange={setItemsPerPage}
+              itemLabel="banners"
+            />
+          </>
         )}
       </div>
     </div>

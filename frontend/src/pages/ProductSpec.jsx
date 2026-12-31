@@ -1246,6 +1246,48 @@ const ProductPage = () => {
                   </span>
                 )}
               </div>
+
+              {Number.isFinite(Number(product.weight)) && Number(product.weight) > 0 && (
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    marginTop: 8,
+                    marginBottom: 8,
+                    padding: "6px 12px",
+                    background: "rgba(255, 230, 0, 0.1)",
+                    border: "1px solid rgba(255, 230, 0, 0.35)",
+                    borderRadius: 8,
+                    width: "fit-content",
+                  }}
+                >
+                  <span
+                    style={{
+                      color: "#9ca3af",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      letterSpacing: "0.5px",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    Quantity:
+                  </span>
+                  <span
+                    style={{
+                      color: "#ffe600",
+                      fontSize: 14,
+                      fontWeight: 800,
+                      letterSpacing: "0.5px",
+                    }}
+                  >
+                    {Number(product.weight) < 1
+                      ? `${Math.round(Number(product.weight) * 1000)} g`
+                      : `${Number(Number(product.weight).toFixed(2))} kg`}
+                  </span>
+                </div>
+              )}
+
               {/* // In the details section, add this after the highlightsContainer div */}
               <div>
                 <div style={styles.highlightsContainer}>

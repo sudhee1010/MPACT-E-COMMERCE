@@ -1374,6 +1374,7 @@ import { Plus, Search, Edit, Trash2, AlertTriangle, Upload, X, DollarSign, Packa
 import * as productApi from '../api/productApi';
 import api from '../api/axios.js' 
 import toast from "react-hot-toast";
+import { AdminPagination } from "./ui/AdminPagination";
 
 
 export function Products() {
@@ -1385,6 +1386,8 @@ export function Products() {
   const [error, setError] = useState(null);
   const [uploadingImages, setUploadingImages] = useState(false); // ✅ ADDED: Image upload state
   const [categories, setCategories] = useState([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(12);
   const [pageInfo, setPageInfo] = useState({
     hasNextPage: false,
     nextCursor: null
@@ -1399,6 +1402,10 @@ export function Products() {
     price: '',
     discountPercent: 0,
     countInStock: '',
+    weight: '',
+    length: '',
+    breadth: '',
+    height: '',
     images: [],
     isActive: true,
   });
@@ -1413,7 +1420,7 @@ export function Products() {
     try {
       setLoading(true);
       const params = {
-        limit: 10,
+        limit: 500,
         ...(cursor && { cursor }),
          showInactive: true  // Request inactive products too
       };
@@ -1492,6 +1499,15 @@ const fetchCategories = async () => {
   const filteredProducts = products.filter((product) =>
     product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     (product.category?.name || '').toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm]);
+
+  const paginatedProducts = filteredProducts.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
   );
   
  
@@ -1586,6 +1602,30 @@ const handleImageUpload = async (e) => {
       // Filter out temp images (these would need actual upload in production)
       const validImages = formData.images.filter(img => !img.isTemp);
       
+      const parseOptionalNum = (val) => {
+        if (val === '' || val === null || val === undefined) return null;
+        const parsed = parseFloat(val);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+
+      const weightVal = parseOptionalNum(formData.weight);
+      const lengthVal = parseOptionalNum(formData.length);
+      const breadthVal = parseOptionalNum(formData.breadth);
+      const heightVal = parseOptionalNum(formData.height);
+
+      if (weightVal !== null && weightVal < 0.05) {
+        toast.error('Weight must be at least 0.05 kg (or leave blank for default)');
+        return;
+      }
+      if (
+        (lengthVal !== null && lengthVal < 1) ||
+        (breadthVal !== null && breadthVal < 1) ||
+        (heightVal !== null && heightVal < 1)
+      ) {
+        toast.error('Length, breadth, and height must be at least 1 cm (or leave blank for default)');
+        return;
+      }
+
       // In production, you would upload all images first, then get their URLs
       const productData = {
         ...formData,
@@ -1593,6 +1633,12 @@ const handleImageUpload = async (e) => {
         price: parseFloat(formData.price),
         originalPrice: parseFloat(formData.originalPrice || formData.price),
         countInStock: parseInt(formData.countInStock || 0),
+        weight: weightVal,
+        dimensions: {
+          length: lengthVal,
+          breadth: breadthVal,
+          height: heightVal,
+        },
         category: formData.category,
         images: validImages, // Send only uploaded images
         discountPercent: formData.discountPercent,
@@ -1605,8 +1651,11 @@ const handleImageUpload = async (e) => {
 
       };
 
-      // Remove temporary fields
+      // Remove temporary / flat dimension fields
       delete productData.isTemp;
+      delete productData.length;
+      delete productData.breadth;
+      delete productData.height;
 
       const response = await productApi.createProductApi(productData);
 
@@ -1635,6 +1684,30 @@ const fixedProduct = {
     if (!editingProduct) return;
     
     try {
+      const parseOptionalNum = (val) => {
+        if (val === '' || val === null || val === undefined) return null;
+        const parsed = parseFloat(val);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+
+      const weightVal = parseOptionalNum(formData.weight);
+      const lengthVal = parseOptionalNum(formData.length);
+      const breadthVal = parseOptionalNum(formData.breadth);
+      const heightVal = parseOptionalNum(formData.height);
+
+      if (weightVal !== null && weightVal < 0.05) {
+        toast.error('Weight must be at least 0.05 kg (or leave blank for default)');
+        return;
+      }
+      if (
+        (lengthVal !== null && lengthVal < 1) ||
+        (breadthVal !== null && breadthVal < 1) ||
+        (heightVal !== null && heightVal < 1)
+      ) {
+        toast.error('Length, breadth, and height must be at least 1 cm (or leave blank for default)');
+        return;
+      }
+
       const productData = {
         name: formData.name,
         description: formData.description,
@@ -1649,6 +1722,12 @@ const fixedProduct = {
         price: parseFloat(formData.price),
         originalPrice: parseFloat(formData.originalPrice),
         countInStock: parseInt(formData.countInStock),
+        weight: weightVal,
+        dimensions: {
+          length: lengthVal,
+          breadth: breadthVal,
+          height: heightVal,
+        },
         discountPercent: formData.discountPercent,
         isActive: formData.isActive,
          images: formData.images
@@ -1747,6 +1826,10 @@ const fixedProduct = {
       price: '',
       discountPercent: 0,
       countInStock: '',
+      weight: '',
+      length: '',
+      breadth: '',
+      height: '',
       images: [],
       isActive: true,
     });
@@ -1763,6 +1846,10 @@ const fixedProduct = {
       price: String(product.price),
       discountPercent: product.discountPercent || 0,
       countInStock: String(product.countInStock || 0),
+      weight: product.weight !== null && product.weight !== undefined ? String(product.weight) : '',
+      length: product.dimensions?.length !== null && product.dimensions?.length !== undefined ? String(product.dimensions.length) : '',
+      breadth: product.dimensions?.breadth !== null && product.dimensions?.breadth !== undefined ? String(product.dimensions.breadth) : '',
+      height: product.dimensions?.height !== null && product.dimensions?.height !== undefined ? String(product.dimensions.height) : '',
       images: product.images || [],
       isActive: product.isActive !== false,
     });
@@ -2093,6 +2180,111 @@ const fixedProduct = {
                         <option value="Active">Active</option>
                         <option value="Inactive">Inactive</option>
                       </select>
+                    </div>
+                  </div>
+
+                  {/* Shipping Weight & Dimensions (Optional - falls back to Admin default package settings) */}
+                  <div style={{
+                    padding: '0.75rem',
+                    backgroundColor: '#161616',
+                    border: '1px solid #374151',
+                    borderRadius: '0.5rem'
+                  }}>
+                    <div style={{ color: '#facc15', fontSize: '0.8rem', fontWeight: '600', marginBottom: '0.25rem' }}>
+                      Shipping Weight &amp; Dimensions (Optional)
+                    </div>
+                    <p style={{ color: '#9ca3af', fontSize: '0.72rem', margin: '0 0 0.65rem 0' }}>
+                      Used for live Shiprocket shipping rates &amp; orders. Leave blank to use default package settings.
+                    </p>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Weight (kg)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.05"
+                          value={formData.weight}
+                          onChange={(e) => setFormData({ ...formData, weight: e.target.value })}
+                          placeholder="e.g. 0.5"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Length (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          value={formData.length}
+                          onChange={(e) => setFormData({ ...formData, length: e.target.value })}
+                          placeholder="e.g. 15"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Breadth (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          value={formData.breadth}
+                          onChange={(e) => setFormData({ ...formData, breadth: e.target.value })}
+                          placeholder="e.g. 15"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Height (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          value={formData.height}
+                          onChange={(e) => setFormData({ ...formData, height: e.target.value })}
+                          placeholder="e.g. 10"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -2548,6 +2740,111 @@ const fixedProduct = {
                     </div>
                   </div>
 
+                  {/* Shipping Weight & Dimensions (Edit) */}
+                  <div style={{
+                    padding: '0.75rem',
+                    backgroundColor: '#161616',
+                    border: '1px solid #374151',
+                    borderRadius: '0.5rem'
+                  }}>
+                    <div style={{ color: '#facc15', fontSize: '0.8rem', fontWeight: '600', marginBottom: '0.25rem' }}>
+                      Shipping Weight &amp; Dimensions (Optional)
+                    </div>
+                    <p style={{ color: '#9ca3af', fontSize: '0.72rem', margin: '0 0 0.65rem 0' }}>
+                      Used for live Shiprocket shipping rates &amp; orders. Leave blank to use default package settings.
+                    </p>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Weight (kg)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.05"
+                          value={formData.weight}
+                          onChange={(e) => setFormData({ ...formData, weight: e.target.value })}
+                          placeholder="e.g. 0.5"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Length (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          value={formData.length}
+                          onChange={(e) => setFormData({ ...formData, length: e.target.value })}
+                          placeholder="e.g. 15"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Breadth (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          value={formData.breadth}
+                          onChange={(e) => setFormData({ ...formData, breadth: e.target.value })}
+                          placeholder="e.g. 15"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.78rem' }}>
+                          Height (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          value={formData.height}
+                          onChange={(e) => setFormData({ ...formData, height: e.target.value })}
+                          placeholder="e.g. 10"
+                          style={{
+                            width: '100%',
+                            padding: '0.45rem 0.65rem',
+                            backgroundColor: '#1a1a1a',
+                            border: '1px solid #374151',
+                            borderRadius: '0.375rem',
+                            color: 'white',
+                            fontSize: '0.85rem'
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div>
                     <label style={{ display: 'block', color: '#d1d5db', marginBottom: '0.25rem', fontSize: '0.875rem' }}>
                       Description
@@ -2737,7 +3034,7 @@ const fixedProduct = {
             gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
             gap: '1rem'
           }}>
-            {filteredProducts.map((product) => (
+            {paginatedProducts.map((product) => (
               <div key={product._id} style={{
                 backgroundColor: '#2a2a2a',
                 border: '1px solid rgba(250, 204, 21, 0.2)',
@@ -2839,6 +3136,13 @@ const fixedProduct = {
                       </div>
                       <p style={{ fontSize: '0.875rem', color: '#9ca3af', margin: '0.25rem 0 0 0' }}>
                         Stock: {product.countInStock || 0}
+                        {Number(product.weight) > 0 && (
+                          <span style={{ marginLeft: '0.65rem', color: '#d1d5db' }}>
+                            · {Number(product.weight) < 1
+                              ? `${Math.round(Number(product.weight) * 1000)} g`
+                              : `${Number(Number(product.weight).toFixed(2))} kg`}
+                          </span>
+                        )}
                       </p>
                     </div>
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -2889,39 +3193,16 @@ const fixedProduct = {
             ))}
           </div>
           
-          {/* Load More Button */}
-          {pageInfo.hasNextPage && (
-            <div style={{ textAlign: 'center', marginTop: '2rem' }}>
-              <button
-                onClick={loadMoreProducts}
-                disabled={loading}
-                style={{
-                  padding: '0.75rem 2rem',
-                  backgroundColor: '#374151',
-                  color: 'white',
-                  fontWeight: '500',
-                  borderRadius: '0.375rem',
-                  border: 'none',
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                  fontSize: '0.875rem',
-                  lineHeight: '1.25rem',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  opacity: loading ? 0.5 : 1
-                }}
-              >
-                {loading ? (
-                  <>
-                    <Loader2 size={16} className="animate-spin" />
-                    Loading...
-                  </>
-                ) : (
-                  'Load More Products'
-                )}
-              </button>
-            </div>
-          )}
+          {/* Pagination */}
+          <AdminPagination
+            currentPage={currentPage}
+            totalItems={filteredProducts.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+            pageSizeOptions={[12, 24, 48]}
+            itemLabel="products"
+          />
         </>
       )}
     </div>

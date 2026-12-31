@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Routes, Route, useLocation } from "react-router-dom";
 import ScrollToTop from "./components/ScrollToTop.jsx";
 import { Toaster } from "react-hot-toast";
@@ -118,11 +118,25 @@ import AdminReviews from "./components/Reviews.jsx";
 import Carouselvideosadmin from "./components/Carouselvideosadmin.jsx";
 import Return from "./pages/Return.jsx"
 import FuelEarnShare from "./pages/FuelEarnShare.jsx";
+import AdminFuelEarnShare from "./components/AdminFuelEarnShare.jsx";
 
 
 function App() {
   const [loading, setLoading] = useState(true);
   const location = useLocation();
+
+  const handleLoaderFinish = useCallback(() => {
+    setLoading(false);
+  }, []);
+
+  // Hard safety backstop so the initial loader can never remain mounted indefinitely
+  useEffect(() => {
+    if (!loading) return;
+    const failsafe = setTimeout(() => {
+      setLoading(false);
+    }, 4000);
+    return () => clearTimeout(failsafe);
+  }, [loading]);
 
   const isAdminRoute = [
     "/admindashboard",
@@ -148,6 +162,7 @@ function App() {
     "/carouselvideosadmin",
     "/admin-subscribers",
     "/admin-top-offers", 
+    "/admin-fuel-earn-share",
   ].some((path) => location.pathname.startsWith(path));
 
   return (
@@ -157,7 +172,7 @@ function App() {
       <ScrollToTop />
 
       {/* LOADER OVERLAY */}
-      {loading && <Loader onFinish={() => setLoading(false)} />}
+      {loading && <Loader onFinish={handleLoaderFinish} />}
 
 
       <Toaster
@@ -255,6 +270,7 @@ function App() {
             <Route path="/carouselvideosadmin" element={<Carouselvideosadmin />} />
             <Route path="/admin-subscribers" element={<AdminSubscribers />} />
             <Route path="/admin-top-offers" element={<AdminTopOffer />} />
+            <Route path="/admin-fuel-earn-share" element={<AdminFuelEarnShare />} />
           </Route>
 
           {/* UI DEMOS */}

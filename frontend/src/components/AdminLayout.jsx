@@ -17,6 +17,7 @@ import {
    Star,
    Tag,
    Truck,
+   Gift,
 } from "lucide-react";
 
 export function AdminLayout() {
@@ -56,6 +57,7 @@ export function AdminLayout() {
     { label: "Reviews", path: "/reviews", icon: Star },
     { label: "Subscribers", path: "/admin-subscribers", icon: Star },
     { label: "Top Offer", path: "/admin-top-offers", icon: Tag }, 
+    { label: "Fuel • Share • Earn", path: "/admin-fuel-earn-share", icon: Gift },
 
   ];
 
@@ -120,8 +122,8 @@ export function AdminLayout() {
       `}</style>
 
       <div className="min-h-screen w-full flex bg-[#1a1a1a] text-white">
-        {/* Sidebar */}
-        <aside className="w-64 bg-[#0f0f0f] flex-shrink-0">
+        {/* Sidebar - Fixed to viewport height so it never scrolls infinitely */}
+        <aside className="w-64 bg-[#0f0f0f] flex-shrink-0 sticky top-0 h-screen overflow-hidden border-r border-gray-800 z-40">
           <div className="h-full flex flex-col">
             {/* Logo/Header */}
             <div className="p-6 text-2xl font-bold text-yellow-400 border-b border-gray-800 header-height flex items-center">
@@ -191,13 +193,15 @@ export function AdminLayout() {
         </aside>
 
         {/* Content Area */}
-        <div className="flex-1 flex flex-col min-h-screen">
+        <div className="flex-1 min-w-0 flex flex-col min-h-screen">
           {/* Header */}
           <header className="bg-[#0f0f0f] border-b border-gray-800 p-4 flex items-center justify-between sticky top-0 z-30 header-height">
             <div className="flex items-center gap-4 h-full">
               <h2 className="capitalize text-lg md:text-xl font-semibold header-title">
                 {location.pathname === "/settings"
                   ? "Shipping & COD Settings"
+                  : location.pathname === "/admin-fuel-earn-share"
+                  ? "Fuel • Share • Earn"
                   : location.pathname
                       .replace("/admin/", "")
                       .replace("/", "")

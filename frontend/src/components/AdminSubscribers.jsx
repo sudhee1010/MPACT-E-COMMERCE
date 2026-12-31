@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import api from "../api/axios";
+import { AdminPagination } from "./ui/AdminPagination";
 
 export default function AdminSubscribers(){
 
   const [users,setUsers] = useState([]);
   const [loading,setLoading] = useState(true);
   const [refreshing,setRefreshing] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   const fetchSubscribers = async ()=>{
     try{
@@ -29,6 +32,11 @@ export default function AdminSubscribers(){
     setRefreshing(true);
     fetchSubscribers();
   };
+
+  const paginatedUsers = users.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
 
   return(
     <div style={styles.page}>
@@ -57,20 +65,31 @@ export default function AdminSubscribers(){
         ) : users.length === 0 ? (
           <div style={styles.center}>No subscribers yet</div>
         ) : (
-          <div style={styles.list}>
-            {users.map((user)=>(
-              <div key={user._id} style={styles.row}>
+          <>
+            <div style={styles.list}>
+              {paginatedUsers.map((user)=>(
+                <div key={user._id} style={styles.row}>
 
-                <div>
-                  <div style={styles.email}>{user.email}</div>
-                  <div style={styles.date}>
-                    {new Date(user.createdAt).toLocaleString()}
+                  <div>
+                    <div style={styles.email}>{user.email}</div>
+                    <div style={styles.date}>
+                      {new Date(user.createdAt).toLocaleString()}
+                    </div>
                   </div>
-                </div>
 
-              </div>
-            ))}
-          </div>
+                </div>
+              ))}
+            </div>
+
+            <AdminPagination
+              currentPage={currentPage}
+              totalItems={users.length}
+              itemsPerPage={itemsPerPage}
+              onPageChange={setCurrentPage}
+              onItemsPerPageChange={setItemsPerPage}
+              itemLabel="subscribers"
+            />
+          </>
         )}
 
       </div>

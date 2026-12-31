@@ -13,6 +13,7 @@ import {
 import { Label } from "../components/ui/Label";
 import { Input } from "../components/ui/Input";
 import { Textarea } from "../components/ui/Textarea";
+import { AdminPagination } from "../components/ui/AdminPagination";
 import api from "../api/axios";
 import toast from "react-hot-toast";
 
@@ -26,6 +27,8 @@ export function Categories() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(8);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -59,6 +62,15 @@ export function Categories() {
   const filteredCategories = categories.filter((category) =>
     category.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     (category.description && category.description.toLowerCase().includes(searchTerm.toLowerCase()))
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm]);
+
+  const paginatedCategories = filteredCategories.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
   );
 
   /* ================================
@@ -589,7 +601,7 @@ export function Categories() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {filteredCategories.map((category) => (
+            {paginatedCategories.map((category) => (
               <div
                 key={category._id}
                 className="bg-[#2a2a2a] border border-yellow-400/20 rounded-lg p-6 hover:border-yellow-400/40 transition-all category-card"
@@ -674,6 +686,18 @@ export function Categories() {
               </div>
             ))}
           </div>
+        )}
+
+        {filteredCategories.length > 0 && (
+          <AdminPagination
+            currentPage={currentPage}
+            totalItems={filteredCategories.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+            pageSizeOptions={[8, 16, 32]}
+            itemLabel="categories"
+          />
         )}
 
         {/* STATS */}

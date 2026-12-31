@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from "react";
 import api from "../api/axios";
+import { AdminPagination } from "./ui/AdminPagination";
 
 export function AdminHelpSupport() {
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   const fetchTickets = async () => {
     try {
@@ -33,12 +36,18 @@ export function AdminHelpSupport() {
     return <p className="text-gray-400">Loading support tickets...</p>;
   }
 
+  const paginatedTickets = tickets.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
+
   return (
     <div className="space-y-6">
       {tickets.length === 0 ? (
         <p className="text-gray-400">No support requests found.</p>
       ) : (
-        tickets.map((ticket) => (
+        <>
+          {paginatedTickets.map((ticket) => (
           <div
             key={ticket._id}
             className="bg-[#2b2b2b] p-6 rounded-lg border border-gray-700"
@@ -68,7 +77,16 @@ export function AdminHelpSupport() {
               <option value="resolved">Resolved</option>
             </select>
           </div>
-        ))
+          ))}
+          <AdminPagination
+            currentPage={currentPage}
+            totalItems={tickets.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+            itemLabel="tickets"
+          />
+        </>
       )}
     </div>
   );

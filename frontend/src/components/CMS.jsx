@@ -1576,12 +1576,19 @@ import { Switch } from '../components/ui/Switch';
 import api from "../api/axios";
 import toast from "react-hot-toast";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
+import AdminFuelEarnShare from "./AdminFuelEarnShare";
+import { AdminPagination } from "./ui/AdminPagination";
 
 
 
 
 export default function CMS() {
   const [homeCarousel, setHomeCarousel] = useState([]);
+  const [carouselPage, setCarouselPage] = useState(1);
+  const [blogsPage, setBlogsPage] = useState(1);
+  const [videosPage, setVideosPage] = useState(1);
+  const [faqsPage, setFaqsPage] = useState(1);
+  const [cmsPerPage, setCmsPerPage] = useState(6);
   const [about, setAbout] = useState(null);
   const [heroTitle, setHeroTitle] = useState("");
   const [newHighlight, setNewHighlight] = useState("");
@@ -2288,6 +2295,9 @@ export default function CMS() {
   <TabsTrigger value="faq" className="flex-shrink-0 text-xs sm:text-sm px-2 sm:px-4">
     FAQ
   </TabsTrigger>
+  <TabsTrigger value="fuelEarnShare" className="flex-shrink-0 text-xs sm:text-sm px-2 sm:px-4">
+    Fuel • Share • Earn
+  </TabsTrigger>
         </TabsList>
 
         {/* ═══════════════════════════════════════════════════════════════════
@@ -2499,7 +2509,11 @@ export default function CMS() {
 
           {/* ── Carousel List ── */}
           <div className="space-y-3">
-            {homeCarousel.map((slide, index) => (
+            {homeCarousel
+              .slice((carouselPage - 1) * cmsPerPage, carouselPage * cmsPerPage)
+              .map((slide, localIndex) => {
+                const index = (carouselPage - 1) * cmsPerPage + localIndex;
+                return (
               <div
                 key={slide._id}
                className="bg-[#2a2a2a] rounded-lg shadow-sm p-3 flex gap-2 sm:gap-4 border border-gray-700 min-w-0"
@@ -2572,8 +2586,18 @@ export default function CMS() {
                   </button>
                 </div>
               </div>
-            ))}
+                );
+              })}
           </div>
+          <AdminPagination
+            currentPage={carouselPage}
+            totalItems={homeCarousel.length}
+            itemsPerPage={cmsPerPage}
+            onPageChange={setCarouselPage}
+            onItemsPerPageChange={setCmsPerPage}
+            pageSizeOptions={[6, 12, 24]}
+            itemLabel="slides"
+          />
         </TabsContent>
 
 
@@ -2962,8 +2986,11 @@ export default function CMS() {
           {blogLoading ? (
             <div className="text-center py-20">Loading...</div>
           ) : (
-            <div className="grid md:grid-cols-2 gap-6">
-              {blogs.map((blog) => (
+            <>
+              <div className="grid md:grid-cols-2 gap-6">
+                {blogs
+                  .slice((blogsPage - 1) * cmsPerPage, blogsPage * cmsPerPage)
+                  .map((blog) => (
                 <div
                   key={blog._id}
                   className="bg-[#2a2a2a] rounded-xl border border-gray-700 overflow-hidden"
@@ -3016,8 +3043,18 @@ export default function CMS() {
                     </div>
                   </div>
                 </div>
-              ))}
-            </div>
+                ))}
+              </div>
+              <AdminPagination
+                currentPage={blogsPage}
+                totalItems={blogs.length}
+                itemsPerPage={cmsPerPage}
+                onPageChange={setBlogsPage}
+                onItemsPerPageChange={setCmsPerPage}
+                pageSizeOptions={[6, 12, 24]}
+                itemLabel="blogs"
+              />
+            </>
           )}
         </TabsContent>
 
@@ -3089,9 +3126,12 @@ export default function CMS() {
           {videoLoading ? (
             <div className="text-center py-20">Loading...</div>
           ) : (
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <>
+              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
 
-              {videos.map((video) => (
+                {videos
+                  .slice((videosPage - 1) * cmsPerPage, videosPage * cmsPerPage)
+                  .map((video) => (
                 <div
                   key={video._id}
                   className="bg-[#2a2a2a] rounded-xl border border-gray-700 overflow-hidden relative"
@@ -3135,8 +3175,18 @@ export default function CMS() {
                   </div>
 
                 </div>
-              ))}
-            </div>
+                ))}
+              </div>
+              <AdminPagination
+                currentPage={videosPage}
+                totalItems={videos.length}
+                itemsPerPage={cmsPerPage}
+                onPageChange={setVideosPage}
+                onItemsPerPageChange={setCmsPerPage}
+                pageSizeOptions={[6, 12, 24]}
+                itemLabel="videos"
+              />
+            </>
           )}
         </TabsContent>
 
@@ -3215,7 +3265,9 @@ export default function CMS() {
 
           {/* FAQ LIST */}
           <div className="space-y-4">
-            {faqs.map((faq) => (
+            {faqs
+              .slice((faqsPage - 1) * cmsPerPage, faqsPage * cmsPerPage)
+              .map((faq) => (
               <div
                 key={faq._id}
                 className="bg-[#2a2a2a] border border-gray-700 rounded-lg p-4"
@@ -3267,7 +3319,20 @@ export default function CMS() {
               </div>
             )}
           </div>
+          <AdminPagination
+            currentPage={faqsPage}
+            totalItems={faqs.length}
+            itemsPerPage={cmsPerPage}
+            onPageChange={setFaqsPage}
+            onItemsPerPageChange={setCmsPerPage}
+            pageSizeOptions={[6, 12, 24]}
+            itemLabel="FAQs"
+          />
 
+        </TabsContent>
+
+        <TabsContent value="fuelEarnShare" className="space-y-6">
+          <AdminFuelEarnShare embedded />
         </TabsContent>
       </Tabs>
 

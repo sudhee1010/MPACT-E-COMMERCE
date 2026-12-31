@@ -142,18 +142,35 @@ export const calculatePackageMetrics = async (orderItems = [], storeSettings = n
   const productMap = new Map(products.map((p) => [String(p._id), p]));
 
   let totalWeight = 0;
-  let maxLength = defaultLength;
-  let maxBreadth = defaultBreadth;
+  let maxLength = 0;
+  let maxBreadth = 0;
   let totalHeight = 0;
 
   for (const item of orderItems) {
     const qty = Math.max(Number(item.quantity || item.qty || 1), 1);
     const prod = productMap.get(String(item.product?._id || item.product));
 
-    const itemWeight = Math.max(Number(prod?.weight || defaultWeight), 0.05);
-    const itemLength = Math.max(Number(prod?.dimensions?.length || defaultLength), 1);
-    const itemBreadth = Math.max(Number(prod?.dimensions?.breadth || defaultBreadth), 1);
-    const itemHeight = Math.max(Number(prod?.dimensions?.height || defaultHeight), 1);
+    const prodWeight = Number(prod?.weight);
+    const prodLength = Number(prod?.dimensions?.length);
+    const prodBreadth = Number(prod?.dimensions?.breadth);
+    const prodHeight = Number(prod?.dimensions?.height);
+
+    const itemWeight =
+      Number.isFinite(prodWeight) && prodWeight > 0
+        ? Math.max(prodWeight, 0.05)
+        : defaultWeight;
+    const itemLength =
+      Number.isFinite(prodLength) && prodLength > 0
+        ? Math.max(prodLength, 1)
+        : defaultLength;
+    const itemBreadth =
+      Number.isFinite(prodBreadth) && prodBreadth > 0
+        ? Math.max(prodBreadth, 1)
+        : defaultBreadth;
+    const itemHeight =
+      Number.isFinite(prodHeight) && prodHeight > 0
+        ? Math.max(prodHeight, 1)
+        : defaultHeight;
 
     totalWeight += itemWeight * qty;
     maxLength = Math.max(maxLength, itemLength);
@@ -162,10 +179,10 @@ export const calculatePackageMetrics = async (orderItems = [], storeSettings = n
   }
 
   return {
-    weight: round2(Math.max(totalWeight, 0.1)),
-    length: Math.round(maxLength),
-    breadth: Math.round(maxBreadth),
-    height: Math.round(Math.max(Math.min(totalHeight, 100), defaultHeight)),
+    weight: round2(Math.max(totalWeight, 0.05)),
+    length: Math.max(Math.round(maxLength || defaultLength), 1),
+    breadth: Math.max(Math.round(maxBreadth || defaultBreadth), 1),
+    height: Math.max(Math.round(Math.min(totalHeight || defaultHeight, 100)), 1),
     productMap,
   };
 };

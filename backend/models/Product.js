@@ -67,19 +67,44 @@ const productSchema = new mongoose.Schema(
     },
 
     // 🔹 SHIPPING / SHIPROCKET METADATA
+    // Left null/undefined when unspecified so Shiprocket falls back to StoreSettings defaults
     sku: {
       type: String,
       trim: true
     },
     weight: {
       type: Number,
-      default: 0.5,
-      min: 0.05
+      default: null,
+      validate: {
+        validator: (v) => v === null || v === undefined || (Number.isFinite(v) && v >= 0.05),
+        message: "Product weight must be at least 0.05 kg"
+      }
     },
     dimensions: {
-      length: { type: Number, default: 15, min: 1 },
-      breadth: { type: Number, default: 15, min: 1 },
-      height: { type: Number, default: 10, min: 1 }
+      length: {
+        type: Number,
+        default: null,
+        validate: {
+          validator: (v) => v === null || v === undefined || (Number.isFinite(v) && v >= 1),
+          message: "Product length must be at least 1 cm"
+        }
+      },
+      breadth: {
+        type: Number,
+        default: null,
+        validate: {
+          validator: (v) => v === null || v === undefined || (Number.isFinite(v) && v >= 1),
+          message: "Product breadth must be at least 1 cm"
+        }
+      },
+      height: {
+        type: Number,
+        default: null,
+        validate: {
+          validator: (v) => v === null || v === undefined || (Number.isFinite(v) && v >= 1),
+          message: "Product height must be at least 1 cm"
+        }
+      }
     }
 
   },

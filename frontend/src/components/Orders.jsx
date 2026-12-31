@@ -5,6 +5,7 @@ import { Search, Eye, Truck, RefreshCw, FileText, Package, XCircle, ExternalLink
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/Dialog';
 import { Input } from '../components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/Select';
+import { AdminPagination } from '../components/ui/AdminPagination';
 import toast from "react-hot-toast";
 import {
   DELIVERED_STATUS_ERROR,
@@ -31,6 +32,8 @@ export function Orders() {
   const [srLoadingAction, setSrLoadingAction] = useState("");
   const [orderCouriers, setOrderCouriers] = useState([]);
   const [selectedCourierId, setSelectedCourierId] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   const syncSelectedOrderState = (updatedOrder) => {
     if (!updatedOrder) return;
@@ -208,6 +211,15 @@ export function Orders() {
 
     return matchesSearch && matchesStatus;
   });
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, filterStatus]);
+
+  const paginatedOrders = filteredOrders.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
 
 
   const getStatusColor = (status) => {
@@ -525,7 +537,14 @@ export function Orders() {
             </thead>
 
             <tbody>
-              {filteredOrders.map((order) => (
+              {paginatedOrders.length === 0 ? (
+                <tr>
+                  <td colSpan="11" className="py-8 text-center text-gray-400">
+                    No orders found
+                  </td>
+                </tr>
+              ) : (
+                paginatedOrders.map((order) => (
                 <tr key={order._id} className="border-b border-gray-800 hover:bg-gray-800/50">
                   <td className="py-3 px-4 text-sm font-medium text-white">#{formatOrderNumber(order)}</td>
                   <td className="py-3 px-4 text-sm text-white">{order.user?.name}</td>
@@ -1119,9 +1138,20 @@ export function Orders() {
                     </Dialog>
                   </td>
                 </tr>
-              ))}
+                ))
+              )}
             </tbody>
           </table>
+        </div>
+        <div className="px-4 pb-4">
+          <AdminPagination
+            currentPage={currentPage}
+            totalItems={filteredOrders.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+            itemLabel="orders"
+          />
         </div>
       </div>
     </div>

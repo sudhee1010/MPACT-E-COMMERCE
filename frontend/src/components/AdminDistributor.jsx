@@ -3,6 +3,7 @@ import { Mail, Star, Trash2, Search } from 'lucide-react';
 import api from '../api/axios';
 import toast from 'react-hot-toast';
 import { Input } from './ui/Input.jsx';
+import { AdminPagination } from './ui/AdminPagination.jsx';
 
 export default function AdminDistributor() {
   const [enquiries, setEnquiries] = useState([]);
@@ -11,6 +12,8 @@ export default function AdminDistributor() {
   const [selected, setSelected] = useState(null);
   const [updating, setUpdating] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   const fetchEnquiries = async () => {
     try {
@@ -56,6 +59,15 @@ export default function AdminDistributor() {
       );
     });
   }, [searchTerm, enquiries]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm]);
+
+  const paginatedEnquiries = filtered.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
 
   const updateStatus = async (id, status) => {
     try {
@@ -116,7 +128,7 @@ export default function AdminDistributor() {
                 <div className="p-4 text-gray-400">No enquiries found</div>
               )}
 
-              {filtered.map((m) => (
+              {paginatedEnquiries.map((m) => (
                 <div
                   key={m._id}
                   onClick={() => setSelected(m)}
@@ -150,6 +162,17 @@ export default function AdminDistributor() {
                   <p className="text-xs text-gray-500 truncate">{m.remarks}</p>
                 </div>
               ))}
+            </div>
+            <div className="px-3 pb-3">
+              <AdminPagination
+                currentPage={currentPage}
+                totalItems={filtered.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                onItemsPerPageChange={setItemsPerPage}
+                pageSizeOptions={[10, 20, 50]}
+                itemLabel="enquiries"
+              />
             </div>
           </div>
 
